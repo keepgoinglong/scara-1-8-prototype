@@ -1,0 +1,36 @@
+# 构建产物
+**/Objects/
+**/Listings/
+**/build/
+**/*.o
+**/*.d
+**/*.crf
+**/*.axf
+**/*.htm
+**/*.lnp
+**/*.sct
+**/*.dep
+**/*.map
+**/*.lst
+**/*.uvguix.*
+**/build.log
+**/flash.log
+**/panel_err.txt
+**/panel_out.txt
+
+# 工具链与第三方（体积大，不入库）
+tools_bin/
+pylibs/
+ref/
+**/*.zip
+**/*.part
+
+# Python
+__pycache__/
+*.pyc
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
+*.tmp

@@ -62,29 +62,29 @@ input{width:100%;padding:12px;border-radius:8px;border:1px solid #333a44;backgro
 <div class="hd"><b>SCARA 无线控制</b><span class="st" id="st">连接中…</span></div>
 <div class="wrap">
 
-<div class="card"><h4>底座 θ1（80 步/°）</h4>
- <div class="row"><button class="bk" onclick="c('M2 -400')">θ1 − 5°</button>
- <button class="bk" onclick="c('M2 400')">θ1 + 5°</button>
- <button class="bk" onclick="c('M2 -1600')">θ1 − 20°</button>
- <button class="bk" onclick="c('M2 1600')">θ1 + 20°</button></div></div>
+<div class="card"><h4>底座 θ1（13.33 步/°）</h4>
+ <div class="row"><button class="bk" onclick="c('M2 -67')">θ1 − 5°</button>
+ <button class="bk" onclick="c('M2 67')">θ1 + 5°</button>
+ <button class="bk" onclick="c('M2 -267')">θ1 − 20°</button>
+ <button class="bk" onclick="c('M2 267')">θ1 + 20°</button></div></div>
 
-<div class="card"><h4>大臂 θ2（2.222 步/°）</h4>
- <div class="row"><button class="bk" onclick="c('M1 -22')">θ2 − 10°</button>
- <button class="bk" onclick="c('M1 22')">θ2 + 10°</button>
- <button class="bk" onclick="c('M1 -89')">θ2 − 40°</button>
- <button class="bk" onclick="c('M1 89')">θ2 + 40°</button></div></div>
+<div class="card"><h4>大臂 θ2（1.111 步/°）</h4>
+ <div class="row"><button class="bk" onclick="c('M1 -11')">θ2 − 10°</button>
+ <button class="bk" onclick="c('M1 11')">θ2 + 10°</button>
+ <button class="bk" onclick="c('M1 -44')">θ2 − 40°</button>
+ <button class="bk" onclick="c('M1 44')">θ2 + 40°</button></div></div>
 
-<div class="card"><h4>小臂 θ3（2.222 步/°）</h4>
- <div class="row"><button class="bk" onclick="c('M4 -22')">θ3 − 10°</button>
- <button class="bk" onclick="c('M4 22')">θ3 + 10°</button>
- <button class="bk" onclick="c('M4 -89')">θ3 − 40°</button>
- <button class="bk" onclick="c('M4 89')">θ3 + 40°</button></div></div>
+<div class="card"><h4>小臂 θ3（1.111 步/°）</h4>
+ <div class="row"><button class="bk" onclick="c('M4 -11')">θ3 − 10°</button>
+ <button class="bk" onclick="c('M4 11')">θ3 + 10°</button>
+ <button class="bk" onclick="c('M4 -44')">θ3 − 40°</button>
+ <button class="bk" onclick="c('M4 44')">θ3 + 40°</button></div></div>
 
-<div class="card"><h4>升降 z（1600 步/mm）</h4>
- <div class="row"><button class="z" onclick="c('M3 -8000')">z − 5 mm</button>
- <button class="z" onclick="c('M3 8000')">z + 5 mm</button>
- <button class="z" onclick="c('M3 -24000')">z − 15 mm</button>
- <button class="z" onclick="c('M3 24000')">z + 15 mm</button></div></div>
+<div class="card"><h4>升降 z（800 步/mm）</h4>
+ <div class="row"><button class="z" onclick="c('M3 -4000')">z − 5 mm</button>
+ <button class="z" onclick="c('M3 4000')">z + 5 mm</button>
+ <button class="z" onclick="c('M3 -12000')">z − 15 mm</button>
+ <button class="z" onclick="c('M3 12000')">z + 15 mm</button></div></div>
 
 <div class="card"><h4>夹爪</h4>
  <div class="row"><button class="gp" onclick="c('GO')">展开 GO</button>

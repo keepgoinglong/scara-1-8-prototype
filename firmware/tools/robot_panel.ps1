@@ -4,13 +4,13 @@ Add-Type -AssemblyName System.Drawing
 
 # ---------------- 机构与换算 ----------------
 $L1 = 150.0; $L2 = 100.0
-$SPD_TH1 = 28800.0/360.0    # 底座 80 步/度
-$SPD_TH2 = 800.0/360.0      # 大臂 2.2222 步/度（1/4）
-$SPD_TH3 = 800.0/360.0      # 小臂 2.2222 步/度（1/4）
+$SPD_TH1 = 4800.0/360.0     # 底座 13.333 步/度（实测 4800 步/圈）
+$SPD_TH2 = 400.0/360.0       # 大臂 1.1111 步/度（实测 400 步/圈）
+$SPD_TH3 = 400.0/360.0       # 小臂 1.1111 步/度（实测 400 步/圈）
 $SPMM_Z  = 800.0      # 实测 1/8 细分
-$LIM_TH1 = 7000.0/$SPD_TH1  # ±87.5°
-$LIM_TH2 = 265.0/$SPD_TH2   # ±119.25°
-$LIM_TH3 = 265.0/$SPD_TH3   # ±119.25°
+$LIM_TH1 = 1600.0/$SPD_TH1  # ±120°
+$LIM_TH2 = 133.0/$SPD_TH2   # ±120°
+$LIM_TH3 = 133.0/$SPD_TH3   # ±120°
 $Z_MIN = 0.0; $Z_MAX = 174.0
 
 $script:cur = @{ th1=0.0; th2=0.0; th3=0.0; z=0.0 }
@@ -18,10 +18,10 @@ $script:sp = $null
 $script:vmax = 500; $script:amax = 1500
 $script:run = $false
 # ---- 每轴速度上限（物理量），再乘以速度百分比 ----
-$script:V_TH1 = 30.0     # 底座 °/s
-$script:V_TH2 = 31.5     # 大臂 °/s
-$script:V_TH3 = 31.5     # 小臂 °/s
-$script:V_Z   = 10.0     # 升降 mm/s（拆掉限流器后实测 10 可行）
+$script:V_TH1 = 30.0     # 底座 °/s = 400 步/s
+$script:V_TH2 = 45.0     # 大臂 °/s = 50 步/s
+$script:V_TH3 = 45.0     # 小臂 °/s = 50 步/s
+$script:V_Z   = 12.0     # 升降 mm/s（15 时 540mm 行程漂 0.6mm，降到 12 减小丢步）
 $script:pct   = 100      # 速度百分比 10~100
 $script:prog = New-Object System.Collections.ArrayList
 
@@ -138,7 +138,7 @@ $btnGoJ=MK "关节移动" 340 60 98 30 $blue 9.5; $boxT.Controls.Add($btnGoJ)
 $boxT.Controls.Add((LB "速度%" 8 100 46 22));  $tbV=TB 56 98 44 "100";  $boxT.Controls.Add($tbV)
 $boxT.Controls.Add((LB "A" 108 100 14 22)); $tbAa=TB 124 98 52 "8000";$boxT.Controls.Add($tbAa)
 $btnSet=MK "应用" 184 96 52 28 $gray 9; $boxT.Controls.Add($btnSet)
-$boxT.Controls.Add((LB "上限: 底座30°/s 大臂31.5°/s 小臂31.5°/s 升降10mm/s" 244 102 210 20 7 ([System.Drawing.Color]::Gray)))
+$boxT.Controls.Add((LB "上限: 底座30°/s 大臂31.5°/s 小臂31.5°/s 升降12mm/s" 244 102 210 20 7 ([System.Drawing.Color]::Gray)))
 $f.Controls.Add($boxT)
 
 # 点动
@@ -187,29 +187,33 @@ $bCart=MK "打印坐标" 338 152 98 36 $gray 9
 $boxP.Controls.AddRange(@($lstP,$bAdd,$b8,$bSq,$bCir,$bRun,$bDel,$bClr,$bCart))
 $f.Controls.Add($boxP)
 
-# ===== Z 位置：数字孪生显示 + 实测对齐 =====
+# ===== Z 位置：数字孪生显示 + 目标移动 + 实测对齐 =====
 $boxZ=New-Object System.Windows.Forms.GroupBox
-$boxZ.Text="Z 升降位置（数字孪生 / 实测对齐）"
+$boxZ.Text="Z 升降（数字孪生 / 位置 / 实测对齐）"
 $boxZ.Location=New-Object System.Drawing.Point -ArgumentList 12,466
 $boxZ.Size=New-Object System.Drawing.Size -ArgumentList 948,64
 $boxZ.ForeColor=[System.Drawing.Color]::LightGray
 
 $tbSlide=New-Object System.Windows.Forms.TrackBar
-$tbSlide.Location=New-Object System.Drawing.Point -ArgumentList 12,16
-$tbSlide.Size=New-Object System.Drawing.Size -ArgumentList 470,45
-$tbSlide.Minimum=0; $tbSlide.Maximum=1740; $tbSlide.TickFrequency=200
-$tbSlide.Enabled=$false          # 只显示，不可拖动
+$tbSlide.Location=New-Object System.Drawing.Point -ArgumentList 10,14
+$tbSlide.Size=New-Object System.Drawing.Size -ArgumentList 300,45
+$tbSlide.Minimum=0; $tbSlide.Maximum=1740; $tbSlide.TickFrequency=300
+$tbSlide.Enabled=$false
 $boxZ.Controls.Add($tbSlide)
 
-$lblZmm=LB "0.0 mm" 492 18 96 30 15 ([System.Drawing.Color]::FromArgb(120,220,255))
+$lblZmm=LB "0.0 mm" 314 14 92 30 14 ([System.Drawing.Color]::FromArgb(120,220,255))
 $boxZ.Controls.Add($lblZmm)
 
-$boxZ.Controls.Add((LB "实测" 596 26 34 22))
-$tbZmeas=TB 630 22 62 "0.0"; $boxZ.Controls.Add($tbZmeas)
-$bZcal=MK "对齐固件" 698 18 80 32 ([System.Drawing.Color]::FromArgb(45,120,150)) 8.5; $boxZ.Controls.Add($bZcal)
-$bZzero=MK "置零" 784 18 58 32 $brown 9; $boxZ.Controls.Add($bZzero)
-$bZm01=MK "−0.1" 848 18 46 32 $gray 8.5; $boxZ.Controls.Add($bZm01)
-$bZp01=MK "+0.1" 896 18 46 32 $gray 8.5; $boxZ.Controls.Add($bZp01)
+$boxZ.Controls.Add((LB "目标" 408 24 34 22))
+$tbZtgt=TB 442 20 58 "0.0"; $boxZ.Controls.Add($tbZtgt)
+$bZgo=MK "移动" 504 16 56 30 $green 9; $boxZ.Controls.Add($bZgo)
+$bZup=MK "回零" 564 16 56 30 $gray 9; $boxZ.Controls.Add($bZup)
+
+$boxZ.Controls.Add((LB "实测" 628 24 34 22))
+$tbZmeas=TB 662 20 58 "0.0"; $boxZ.Controls.Add($tbZmeas)
+$bZcal=MK "对齐" 724 16 56 30 ([System.Drawing.Color]::FromArgb(45,120,150)) 9; $boxZ.Controls.Add($bZcal)
+$bZm01=MK "−0.1" 788 16 50 30 $gray 8.5; $boxZ.Controls.Add($bZm01)
+$bZp01=MK "+0.1" 842 16 50 30 $gray 8.5; $boxZ.Controls.Add($bZp01)
 $f.Controls.Add($boxZ)
 # ===== 夹爪（舵机 TIM1_CH1/PA8）=====
 $boxG=New-Object System.Windows.Forms.GroupBox
@@ -263,13 +267,26 @@ $bZcal.Add_Click({
     Send-Cmd ("X3 " + $steps)
     Log ("对齐固件: Z = {0:N1} mm ({1} 步)" -f $mm, $steps)
 })
-$bZzero.Add_Click({
-    Send-Cmd "X3 0"
-    Log "Z 计数归零（物理位置不变，用作基准）"
-})
-$bZm01.Add_Click({ Send-Cmd "M3 -160"; Log "Z −0.1 mm" })
-$bZp01.Add_Click({ Send-Cmd "M3 160";  Log "Z +0.1 mm" })
-# ---------------- 运动学 ----------------
+
+
+# Z 单轴移动：不受其它轴时间协调影响，永远按 Z 自己的速度上限跑
+function ZMoveTo([double]$mm){
+    if($mm -lt 0){ $mm = 0 }
+    if($mm -gt 174){ $mm = 174 }
+    $cur = [double]$script:cur.z
+    $d   = [int][math]::Round(($mm - $cur) * $SPMM_Z)
+    if($d -eq 0){ Log "Z 已在目标位置"; return }
+    $cap = [int][math]::Round($script:V_Z * $SPMM_Z * ($script:pct / 100.0))
+    if($cap -lt 100){ $cap = 100 }
+    if($cap -gt 15900){ $cap = 15900 }
+    Send-Cmd ("V4 " + $cap)
+    Send-Cmd ("M3 " + $d)
+    Log ("Z → {0:N1} mm  Δ={1} 步  V={2} 步/s ({3:N1} mm/s)" -f $mm, $d, $cap, ($cap / $SPMM_Z))
+}
+$bZgo.Add_Click({ ZMoveTo ([double]$tbZtgt.Text) })
+$bZup.Add_Click({ ZMoveTo 0 })
+$bZm01.Add_Click({ ZMoveTo ([math]::Max(0, [double]$script:cur.z - 0.1)) })
+$bZp01.Add_Click({ ZMoveTo ([math]::Min(174, [double]$script:cur.z + 0.1)) })# ---------------- 运动学 ----------------
 function GetR([double]$t2, [double]$t3) {
     [double]$rr = [double]$L1 * [math]::Cos((D2R $t2)) + [double]$L2 * [math]::Cos((D2R ($t2 + $t3)))
     return $rr
@@ -310,7 +327,7 @@ function MoveJoint([double]$t1, [double]$t2, [double]$t3, [double]$z) {
     $c1 = [int][math]::Round($script:cur.th1*$SPD_TH1); $c2 = [int][math]::Round($script:cur.th2*$SPD_TH2)
     $c3 = [int][math]::Round($script:cur.th3*$SPD_TH3); $c4 = [int][math]::Round($script:cur.z*$SPMM_Z)
     $d1=$s1-$c1; $d2=$s2-$c2; $d3=$s3-$c3; $d4=$s4-$c4
-    if (($d1+$d2+$d3+$d4) -eq 0) { Log "已在目标位置"; return }
+    if ($d1 -eq 0 -and $d2 -eq 0 -and $d3 -eq 0 -and $d4 -eq 0) { Log "已在目标位置"; return }
 
     # 每轴物理速度上限（乘百分比）换算成 步/s
     $k = $script:pct / 100.0
@@ -327,7 +344,8 @@ function MoveJoint([double]$t1, [double]$t2, [double]$t3, [double]$z) {
     $T = [math]::Max([math]::Max($t1s,$t2s), [math]::Max($t3s,$t4s))
     if ($T -lt 0.05) { $T = 0.05 }
 
-    foreach ($pair in @(@(1,$d1,$cap1),@(2,$d2,$cap2),@(3,$d3,$cap3),@(4,$d4,$cap4))) {
+    # 轴号对应：底座=J2(V2) 大臂=J1(V1) 小臂=J4(V4) 升降=J3(V3)
+    foreach ($pair in @(@(2,$d1,$cap1),@(1,$d2,$cap2),@(4,$d3,$cap3),@(3,$d4,$cap4))) {
         $v = 0
         if ([math]::Abs($pair[1]) -gt 0) {
             $v = [int][math]::Round([math]::Abs($pair[1]) / $T)
@@ -575,6 +593,6 @@ $plist=@(Ports)
 foreach($p in $plist){ [void]$cbPort.Items.Add($p) }
 if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
 Log ("检测到的串口: " + $(if($plist.Count -gt 0){$plist -join ", "}else{"无"}))
-Log "四轴面板｜J1 θ2 2.222步/°(±119°)｜J2 θ1 80步/°(±87.5°)｜J3 z 800步/mm(0~174)｜J4 θ3 2.222步/°(±119°)"
+Log "四轴面板｜J1 θ2 1.111步/°(±120°)｜J2 θ1 13.33步/°(±120°)｜J3 z 800步/mm(0~174)｜J4 θ3 1.111步/°(±120°)"
 Log "先『连接』→ 点动或输入目标（EN 由硬件急停控制，无需软件使能）"
 [void]$f.ShowDialog()

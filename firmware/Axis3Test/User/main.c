@@ -39,12 +39,12 @@
 /* ===== J1 肘部硬限位 =====
    线束限制：±120°；实测 2.222 步/°（800 步/圈）
    ±120° = ±266.7 步；取 ±265 步（±119.25°） */
-#define LIM_J1_STEPS    265
+#define LIM_J1_STEPS    133      /* ±120° @1.111 步/° */
 
 /* ===== J4 小臂硬限位 =====
    实测：400 步 = 180° -> 800 步/圈，2.222 步/°
    ±120° = ±266.7 步；取 ±265 步（±119.25°） */
-#define LIM_J4_STEPS    265
+#define LIM_J4_STEPS    133      /* ±120° @1.111 步/° */
 
 /* ===== Z 升降软限位（相对零点）=====
    行程 184 mm，留余量取 0 ~ 174 mm
@@ -52,7 +52,7 @@
 #define LIM_Z_MAX       139200L      /* 174 mm @800 步/mm */
 #define LIM_Z_MIN       0L
 
-#define LIM_J2_STEPS    7000
+#define LIM_J2_STEPS    1600     /* ±120° @13.333 步/° */
 
 static GPIO_TypeDef *STEP_PORT[NAXIS] = {GPIOA, GPIOA, GPIOA, GPIOA};
 static const uint16_t STEP_PIN[NAXIS] = {GPIO_Pin_0, GPIO_Pin_1, GPIO_Pin_2, GPIO_Pin_3};
@@ -228,12 +228,13 @@ static void Pins_Safe_Init(void)
     GPIO_InitTypeDef g;
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB, ENABLE);
 
-    g.GPIO_Pin   = STEP_PIN[0] | STEP_PIN[1] | STEP_PIN[2];
-    g.GPIO_Mode  = GPIO_Mode_IPD;          /* 输入下拉：STEP 被钉在低电平 */
+    /* 四轴全部下拉，避免烧录/复位瞬间拾噪（含 J4：PA3 / PB11） */
+    g.GPIO_Pin   = STEP_PIN[0] | STEP_PIN[1] | STEP_PIN[2] | STEP_PIN[3];
+    g.GPIO_Mode  = GPIO_Mode_IPD;
     g.GPIO_Speed = GPIO_Speed_2MHz;
     GPIO_Init(GPIOA, &g);
 
-    g.GPIO_Pin   = DIR_PIN[0] | DIR_PIN[1] | DIR_PIN[2];
+    g.GPIO_Pin   = DIR_PIN[0] | DIR_PIN[1] | DIR_PIN[2] | DIR_PIN[3];
     g.GPIO_Mode  = GPIO_Mode_IPD;
     GPIO_Init(GPIOB, &g);
 }
@@ -691,6 +692,13 @@ static void Exec(char *line)
 
         if (v == 0) { printf("ERR steps=0\r\n"); return; }
         ax -= 1;
+        /* 若该轴正在运动：先撤销剩余量再重新定位，避免高速换向丢步 */
+        if (todo[ax] != 0) {
+            __disable_irq();
+            todo[ax] = 0; f_tgt[ax] = 0; f_cur[ax] = 0;
+            __enable_irq();
+            pos[ax] = pos[ax];      /* 保持当前计数作为新起点 */
+        }
         /* 硬限位检查（相对零点） */
         if (ax == 0) {
             long np = (long)pos[0] + v;

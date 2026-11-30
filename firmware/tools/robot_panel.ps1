@@ -7,7 +7,7 @@ $L1 = 150.0; $L2 = 100.0
 $SPD_TH1 = 28800.0/360.0    # 底座 80 步/度
 $SPD_TH2 = 800.0/360.0      # 大臂 2.2222 步/度（1/4）
 $SPD_TH3 = 800.0/360.0      # 小臂 2.2222 步/度（1/4）
-$SPMM_Z  = 1600.0
+$SPMM_Z  = 800.0      # 实测 1/8 细分
 $LIM_TH1 = 7000.0/$SPD_TH1  # ±87.5°
 $LIM_TH2 = 265.0/$SPD_TH2   # ±119.25°
 $LIM_TH3 = 265.0/$SPD_TH3   # ±119.25°
@@ -21,7 +21,7 @@ $script:run = $false
 $script:V_TH1 = 30.0     # 底座 °/s
 $script:V_TH2 = 31.5     # 大臂 °/s
 $script:V_TH3 = 31.5     # 小臂 °/s
-$script:V_Z   = 7.0      # 升降 mm/s（实测 10mm/s 会失步，7 留余量）
+$script:V_Z   = 10.0     # 升降 mm/s（拆掉限流器后实测 10 可行）
 $script:pct   = 100      # 速度百分比 10~100
 $script:prog = New-Object System.Collections.ArrayList
 
@@ -65,7 +65,7 @@ function Do-Open($name) {
 # ---------------- 界面 ----------------
 $f = New-Object System.Windows.Forms.Form
 $f.Text = "SCARA 样机控制面板（4轴：θ1底座 / θ2大臂 / θ3小臂 / z升降）"
-$f.Size = New-Object System.Drawing.Size(980, 920)
+$f.Size = New-Object System.Drawing.Size(1360, 980)
 $f.StartPosition = 'CenterScreen'
 $f.BackColor = [System.Drawing.Color]::FromArgb(26,28,32)
 $f.ForeColor = [System.Drawing.Color]::White
@@ -136,9 +136,9 @@ $boxT.Controls.Add((LB "z" 260 64 16 22)); $tbA4=TB 278 62 54 "60";$boxT.Control
 $btnGoJ=MK "关节移动" 340 60 98 30 $blue 9.5; $boxT.Controls.Add($btnGoJ)
 
 $boxT.Controls.Add((LB "速度%" 8 100 46 22));  $tbV=TB 56 98 44 "100";  $boxT.Controls.Add($tbV)
-$boxT.Controls.Add((LB "A" 108 100 14 22)); $tbAa=TB 124 98 52 "6000";$boxT.Controls.Add($tbAa)
+$boxT.Controls.Add((LB "A" 108 100 14 22)); $tbAa=TB 124 98 52 "8000";$boxT.Controls.Add($tbAa)
 $btnSet=MK "应用" 184 96 52 28 $gray 9; $boxT.Controls.Add($btnSet)
-$boxT.Controls.Add((LB "上限: 底座30°/s 大臂31.5°/s 小臂31.5°/s 升降7mm/s(实测10会失步)" 244 102 210 20 7 ([System.Drawing.Color]::Gray)))
+$boxT.Controls.Add((LB "上限: 底座30°/s 大臂31.5°/s 小臂31.5°/s 升降10mm/s" 244 102 210 20 7 ([System.Drawing.Color]::Gray)))
 $f.Controls.Add($boxT)
 
 # 点动
@@ -187,11 +187,35 @@ $bCart=MK "打印坐标" 338 152 98 36 $gray 9
 $boxP.Controls.AddRange(@($lstP,$bAdd,$b8,$bSq,$bCir,$bRun,$bDel,$bClr,$bCart))
 $f.Controls.Add($boxP)
 
+# ===== Z 位置：数字孪生显示 + 实测对齐 =====
+$boxZ=New-Object System.Windows.Forms.GroupBox
+$boxZ.Text="Z 升降位置（数字孪生 / 实测对齐）"
+$boxZ.Location=New-Object System.Drawing.Point -ArgumentList 12,466
+$boxZ.Size=New-Object System.Drawing.Size -ArgumentList 948,64
+$boxZ.ForeColor=[System.Drawing.Color]::LightGray
+
+$tbSlide=New-Object System.Windows.Forms.TrackBar
+$tbSlide.Location=New-Object System.Drawing.Point -ArgumentList 12,16
+$tbSlide.Size=New-Object System.Drawing.Size -ArgumentList 470,45
+$tbSlide.Minimum=0; $tbSlide.Maximum=1740; $tbSlide.TickFrequency=200
+$tbSlide.Enabled=$false          # 只显示，不可拖动
+$boxZ.Controls.Add($tbSlide)
+
+$lblZmm=LB "0.0 mm" 492 18 96 30 15 ([System.Drawing.Color]::FromArgb(120,220,255))
+$boxZ.Controls.Add($lblZmm)
+
+$boxZ.Controls.Add((LB "实测" 596 26 34 22))
+$tbZmeas=TB 630 22 62 "0.0"; $boxZ.Controls.Add($tbZmeas)
+$bZcal=MK "对齐固件" 698 18 80 32 ([System.Drawing.Color]::FromArgb(45,120,150)) 8.5; $boxZ.Controls.Add($bZcal)
+$bZzero=MK "置零" 784 18 58 32 $brown 9; $boxZ.Controls.Add($bZzero)
+$bZm01=MK "−0.1" 848 18 46 32 $gray 8.5; $boxZ.Controls.Add($bZm01)
+$bZp01=MK "+0.1" 896 18 46 32 $gray 8.5; $boxZ.Controls.Add($bZp01)
+$f.Controls.Add($boxZ)
 # ===== 夹爪（舵机 TIM1_CH1/PA8）=====
 $boxG=New-Object System.Windows.Forms.GroupBox
 $boxG.Text="夹爪（舵机 PA8 / TIM1_CH1）"
-$boxG.Location=New-Object System.Drawing.Point -ArgumentList 12,468
-$boxG.Size=New-Object System.Drawing.Size -ArgumentList 948,62
+$boxG.Location=New-Object System.Drawing.Point -ArgumentList 12,536
+$boxG.Size=New-Object System.Drawing.Size -ArgumentList 948,58
 $boxG.ForeColor=[System.Drawing.Color]::LightGray
 $bGO=MK "展开 GO" 12 20 96 32 ([System.Drawing.Color]::FromArgb(45,120,150)) 10
 $bGC=MK "收起 GC" 116 20 96 32 ([System.Drawing.Color]::FromArgb(150,90,45)) 10
@@ -203,9 +227,21 @@ $bW=MK "发脉宽" 440 20 80 32 $gray 9.5; $boxG.Controls.Add($bW)
 $bSQ=MK "状态 Q" 528 20 80 32 $gray 9.5; $boxG.Controls.Add($bSQ)
 $boxG.Controls.Add((LB "GO/GC/GH 平滑渐变 3µs/10ms；W 为瞬时跳变" 620 26 320 22 8.5 ([System.Drawing.Color]::Gray)))
 $f.Controls.Add($boxG)
+# ===== 3D 数字孪生 =====
+$box3d=New-Object System.Windows.Forms.GroupBox
+$box3d.Text="3D 数字孪生（等轴测）"
+$box3d.Location=New-Object System.Drawing.Point -ArgumentList 958,76
+$box3d.Size=New-Object System.Drawing.Size -ArgumentList 384,500
+$box3d.ForeColor=[System.Drawing.Color]::LightGray
+$pb3d=New-Object System.Windows.Forms.PictureBox
+$pb3d.Location=New-Object System.Drawing.Point -ArgumentList 8,20
+$pb3d.Size=New-Object System.Drawing.Size -ArgumentList 368,470
+$pb3d.BackColor=[System.Drawing.Color]::FromArgb(15,16,19)
+$box3d.Controls.Add($pb3d)
+$f.Controls.Add($box3d)
 $txtLog=New-Object System.Windows.Forms.TextBox
-$txtLog.Location=New-Object System.Drawing.Point -ArgumentList 14,552
-$txtLog.Size=New-Object System.Drawing.Size -ArgumentList 946,300
+$txtLog.Location=New-Object System.Drawing.Point -ArgumentList 14,602
+$txtLog.Size=New-Object System.Drawing.Size -ArgumentList 946,290
 $txtLog.Multiline=$true; $txtLog.ScrollBars='Vertical'
 $txtLog.BackColor=[System.Drawing.Color]::FromArgb(16,17,20)
 $txtLog.ForeColor=[System.Drawing.Color]::FromArgb(140,220,140)
@@ -216,7 +252,23 @@ $bGC.Add_Click({ Send-Cmd "GC"; Log "夹爪收起" })
 $bGH.Add_Click({ Send-Cmd "GH"; Log "夹爪中位" })
 $bW.Add_Click({ $u=[int]$tbSvo.Text; if($u -ge 500 -and $u -le 2500){ Send-Cmd ("W"+$u); Log ("脉宽 "+$u+" us") } else { Log "ERR 脉宽 500~2500" } })
 $bSQ.Add_Click({ Send-Cmd "Q" })
-
+# ---- Z 数字孪生 / 实测对齐 ----
+$script:zUpd = $false
+$bZcal.Add_Click({
+    # 把固件位置计数对齐到你实测的 mm 值（不产生运动）
+    $mm = [double]$tbZmeas.Text
+    if($mm -lt 0){ $mm = 0 }
+    if($mm -gt 174){ $mm = 174 }
+    $steps = [int][math]::Round($mm * $SPMM_Z)
+    Send-Cmd ("X3 " + $steps)
+    Log ("对齐固件: Z = {0:N1} mm ({1} 步)" -f $mm, $steps)
+})
+$bZzero.Add_Click({
+    Send-Cmd "X3 0"
+    Log "Z 计数归零（物理位置不变，用作基准）"
+})
+$bZm01.Add_Click({ Send-Cmd "M3 -160"; Log "Z −0.1 mm" })
+$bZp01.Add_Click({ Send-Cmd "M3 160";  Log "Z +0.1 mm" })
 # ---------------- 运动学 ----------------
 function GetR([double]$t2, [double]$t3) {
     [double]$rr = [double]$L1 * [math]::Cos((D2R $t2)) + [double]$L2 * [math]::Cos((D2R ($t2 + $t3)))
@@ -397,6 +449,83 @@ $bRun.Add_Click({
         [System.Windows.Forms.Application]::DoEvents() }
     $script:run=$false; Log "=== 结束 ===" })
 
+# ===== 3D 绘制 =====
+$script:lastPose=''
+function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
+    $w=$pb3d.Width; $h=$pb3d.Height
+    if($w -le 10 -or $h -le 10){ return }
+    $bmp=New-Object System.Drawing.Bitmap $w,$h
+    $g=[System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.Clear([System.Drawing.Color]::FromArgb(15,16,19))
+
+    $S=1.25
+    $cx=$w*0.5; $cy=$h*0.80
+    # 等轴测投影
+    $proj = {
+        param($x,$y,$zz)
+        $sx = $cx + ($x - $y) * 0.866 * $S
+        $sy = $cy + (($x + $y) * 0.5 - $zz) * $S
+        return ,@([single]$sx,[single]$sy)
+    }
+
+    $penGrid = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(40,44,52)),1
+    $penBase = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(90,95,110)),2
+    $penCol  = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(150,150,160)),4
+    $penArm1 = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(200,140,60)),6
+    $penArm2 = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(60,150,190)),6
+    $penTrace= New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(70,90,70)),1
+    $fnt = New-Object System.Drawing.Font("Consolas",8)
+    $fntT= New-Object System.Drawing.Font("Microsoft YaHei",8)
+    $brW = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+    $brG = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(140,220,140))
+
+    # 地面网格
+    for($i=-250;$i -le 250;$i+=50){
+        $a=& $proj $i -250 0; $b=& $proj $i 250 0
+        $g.DrawLine($penGrid,$a[0],$a[1],$b[0],$b[1])
+        $a=& $proj -250 $i 0; $b=& $proj 250 $i 0
+        $g.DrawLine($penGrid,$a[0],$a[1],$b[0],$b[1])
+    }
+    # 基座圆
+    $base0 = & $proj 0 0 0
+    $g.DrawEllipse($penBase, $base0[0]-70*$S, $base0[1]-40*$S, 140*$S, 80*$S)
+
+    # 立柱（升降）
+    $top = & $proj 0 0 $z
+    $g.DrawLine($penCol, $base0[0],$base0[1], $top[0],$top[1])
+
+    # 臂：r = L1cosθ2 + L2cos(θ2+θ3)，方向 θ1
+    $r = $script:L1*[math]::Cos((D2R $t2)) + $script:L2*[math]::Cos((D2R ($t2+$t3)))
+    $r1 = $script:L1*[math]::Cos((D2R $t2))
+    $tipx = $r*[math]::Cos((D2R $t1)); $tipy = $r*[math]::Sin((D2R $t1))
+    $elbx = $r1*[math]::Cos((D2R $t1)); $elby = $r1*[math]::Sin((D2R $t1))
+    $e = & $proj $elbx $elby $z
+    $tp = & $proj $tipx $tipy $z
+    $g.DrawLine($penArm1, $top[0],$top[1], $e[0],$e[1])
+    $g.DrawLine($penArm2, $e[0],$e[1], $tp[0],$tp[1])
+    $g.FillEllipse($brW, $e[0]-4, $e[1]-4, 8, 8)
+    # 末端标记
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255,190,60))), $tp[0]-5, $tp[1]-5, 10, 10)
+
+    # 文字
+    $g.DrawString(("θ1 {0:N1}°" -f $t1), $fntT, $brG, 10, 10)
+    $g.DrawString(("θ2 {0:N1}°" -f $t2), $fntT, $brG, 10, 30)
+    $g.DrawString(("θ3 {0:N1}°" -f $t3), $fntT, $brG, 10, 50)
+    $g.DrawString(("z  {0:N1} mm" -f $z), $fntT, $brG, 10, 70)
+    $g.DrawString(("r  {0:N1} mm" -f $r), $fntT, $brG, 10, 90)
+    $g.DrawString(("X  {0:N1}" -f $tipx), $fnt, $brG, 10, 116)
+    $g.DrawString(("Y  {0:N1}" -f $tipy), $fnt, $brG, 10, 132)
+
+    # 尺度条
+    $g.DrawString("50mm", $fnt, $brG, $w-70, $h-24)
+    $s1 = & $proj 0 0 0; $s2 = & $proj 50 0 0
+    $g.DrawLine($penBase, $s1[0], $h-18, $s2[0], $h-18)
+
+    $g.Dispose()
+    if($pb3d.Image){ $pb3d.Image.Dispose() }
+    $pb3d.Image = $bmp
+}
 # 状态刷新
 $timer=New-Object System.Windows.Forms.Timer
 $timer.Interval=100
@@ -415,6 +544,20 @@ $timer.Add_Tick({
                 $lblC.Text=("X {0,7:N1}  Y {1,7:N1}  R {2,6:N1}  Z {3,6:N1} mm" -f $p[0],$p[1],$p[2],$z)
                 $lblS.Text=("急停: 正常 (EN 硬件接地)" )
                 $script:cur.th1=$t1; $script:cur.th2=$t2; $script:cur.th3=$t3; $script:cur.z=$z
+                # 3D 数字孪生（姿态变化才重绘，避免每帧重建位图）
+                $pose = ("{0:N1}|{1:N1}|{2:N1}|{3:N1}" -f $t1,$t2,$t3,$z)
+                if($pose -ne $script:lastPose){
+                    $script:lastPose = $pose
+                    try { Draw3D $t1 $t2 $t3 $z } catch { }
+                }
+                # 数字孪生：滑块跟随实际位置
+                try {
+                    $zv = [int][math]::Round($z * 10)
+                    if($zv -lt 0){ $zv = 0 }
+                    if($zv -gt 1740){ $zv = 1740 }
+                    $tbSlide.Value = $zv
+                    $lblZmm.Text = ("{0:N1} mm" -f $z)
+                } catch { }
                 $script:pending=0
             }
             elseif($ln -match 'STAT'){ Log $ln }
@@ -432,6 +575,6 @@ $plist=@(Ports)
 foreach($p in $plist){ [void]$cbPort.Items.Add($p) }
 if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
 Log ("检测到的串口: " + $(if($plist.Count -gt 0){$plist -join ", "}else{"无"}))
-Log "四轴面板｜J1 θ2 2.222步/°(±119°)｜J2 θ1 80步/°(±87.5°)｜J3 z 1600步/mm(0~174)｜J4 θ3 2.222步/°(±119°)"
+Log "四轴面板｜J1 θ2 2.222步/°(±119°)｜J2 θ1 80步/°(±87.5°)｜J3 z 800步/mm(0~174)｜J4 θ3 2.222步/°(±119°)"
 Log "先『连接』→ 点动或输入目标（EN 由硬件急停控制，无需软件使能）"
 [void]$f.ShowDialog()

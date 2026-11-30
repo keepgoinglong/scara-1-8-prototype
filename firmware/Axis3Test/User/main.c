@@ -46,6 +46,12 @@
    ±120° = ±266.7 步；取 ±265 步（±119.25°） */
 #define LIM_J4_STEPS    265
 
+/* ===== Z 升降软限位（相对零点）=====
+   行程 184 mm，留余量取 0 ~ 174 mm
+   ★ 实测 800 步/mm（1/8 细分）：174 mm × 800 = 139200 步 */
+#define LIM_Z_MAX       139200L      /* 174 mm @800 步/mm */
+#define LIM_Z_MIN       0L
+
 #define LIM_J2_STEPS    7000
 
 static GPIO_TypeDef *STEP_PORT[NAXIS] = {GPIOA, GPIOA, GPIOA, GPIOA};
@@ -97,7 +103,11 @@ static volatile uint16_t svo_open   = 1650;   /* 展开脉宽 */
 static volatile uint16_t svo_close  = 1350;   /* 收起脉宽 */
 
 static volatile uint32_t v_nom     = 2000;
-static volatile uint32_t v_ax[NAXIS] = {2000, 2000, 2000, 2000};   /* 每轴速度 */
+static volatile uint32_t v_ax[NAXIS] = {2000, 2000, 2000, 2000};
+
+/* 各轴方向取反：1 = 与硬件默认相反
+   J3（索引2）实测 M3 正数向下，取反使其向上 */
+static const uint8_t DIR_INV[NAXIS] = {0, 0, 1, 0};   /* 每轴速度 */
 static volatile uint32_t accel_hz2 = 12000;
 static volatile uint8_t  enabled   = 0;
 static volatile uint16_t t_ms      = 0;
@@ -422,6 +432,10 @@ static void Tick_1ms(void)
             todo[1] = 0; f_tgt[1] = 0; f_cur[1] = 0;
             continue;
         }
+        if (i == 2 && (pos[2] > LIM_Z_MAX || pos[2] < LIM_Z_MIN)) {
+            todo[2] = 0; f_tgt[2] = 0; f_cur[2] = 0;
+            continue;
+        }
         if (i == 3 && (pos[3] > LIM_J4_STEPS || pos[3] < -LIM_J4_STEPS)) {
             todo[3] = 0; f_tgt[3] = 0; f_cur[3] = 0;
             continue;
@@ -479,7 +493,7 @@ static void Print_Help(void)
     printf("A <hz2>     accel (<=20000)\r\n");
     printf("M1 <steps>  J1 relative   e.g. M1 3200\r\n");
     printf("M2 <steps>  J2 relative\r\n");
-    printf("M3 <steps>  J3 lift, 1600 step/mm  e.g. M3 16000 = 10mm\r\n");
+    printf("M3 <steps>  J3 lift, 800 step/mm (1/8)  e.g. M3 8000 = 10mm\r\n");
     printf("M4 <steps>  J4 wrist/forearm (STEP=PA3 DIR=PB11)\r\n");
     printf("--- end effector servo (TIM1_CH1/PA8, 50Hz) ---\r\n");
     printf("W <us>      pulse 500..2500 (1500=stop for CR servo)\r\n");
@@ -488,6 +502,7 @@ static void Print_Help(void)
     printf("GO<us> GC<us> set open/close pulse, e.g. GO1680 GC1350\r\n");
     printf("Q           servo status   QR  zero estimate\r\n");
     printf("K           compact status: K p1 p2 p3 p4 en\r\n");
+    printf("X<a> <st>   set position without moving, e.g. X3 121920\r\n");
     printf("S           stop all\r\n");
     printf("P           status\r\n");
     printf("Z           zero all\r\n");
@@ -653,6 +668,15 @@ static void Exec(char *line)
         printf("OK Z\r\n");
         return;
 
+    case 'X': case 'x':          /* X<轴> <步数>：直接设定位置计数，不产生运动 */
+        ax = (int)strtol(line + 1, &p, 10);
+        v  = strtol(p, 0, 10);
+        if (ax < 1 || ax > NAXIS) { printf("ERR X<axis> <steps>\r\n"); return; }
+        pos[ax - 1] = (int32_t)v;
+        todo[ax - 1] = 0; f_tgt[ax - 1] = 0; f_cur[ax - 1] = 0;
+        printf("OK X%d=%ld\r\n", ax, v);
+        return;
+
     case 'M': case 'm':
         if (line[1] == 'S' || line[1] == 's') {         /* MS <n> */
             v = strtol(line + 2, 0, 10);
@@ -684,6 +708,14 @@ static void Exec(char *line)
                 return;
             }
         }
+        if (ax == 2) {
+            long np = (long)pos[2] + v;
+            if (np > LIM_Z_MAX || np < LIM_Z_MIN) {
+                printf("ERR Z limit %ld..%ld steps (now %ld)\r\n",
+                       (long)LIM_Z_MIN, (long)LIM_Z_MAX, (long)pos[2]);
+                return;
+            }
+        }
         if (ax == 3) {
             long np = (long)pos[3] + v;
             if (np > LIM_J4_STEPS || np < -LIM_J4_STEPS) {
@@ -692,8 +724,12 @@ static void Exec(char *line)
                 return;
             }
         }
-        if (v > 0) GPIO_SetBits(DIR_PORT[ax], DIR_PIN[ax]);
-        else       GPIO_ResetBits(DIR_PORT[ax], DIR_PIN[ax]);
+        {
+            uint8_t hi = (v > 0) ? 1 : 0;
+            if (DIR_INV[ax]) hi = !hi;
+            if (hi) GPIO_SetBits(DIR_PORT[ax], DIR_PIN[ax]);
+            else    GPIO_ResetBits(DIR_PORT[ax], DIR_PIN[ax]);
+        }
         todo[ax] = (int32_t)v;
         acc[ax]  = 0;
         f_tgt[ax] = v_ax[ax];

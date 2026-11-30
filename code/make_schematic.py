@@ -78,7 +78,7 @@ text(373, 30, 2.8, "指导")
 text(373, 24, 2.8, "郑荣业")
 
 text(30, 282, 6.0, "1/8 缩比 SCARA 样机  电控原理图")
-text(30, 274, 3.2, "U1 STM32F103C8T6  |  U2-U5 TMC2209  |  M1-M4 42BYGH1653")
+text(30, 274, 3.2, "U1 STM32F103C8T6  |  U2-U5 TMC2209  |  M1-M4 42BYGH1653  |  SV1 夹爪舵机")
 
 # ==================== U1 主控 ====================
 STM_L = [(1, "VBAT"), (2, "PC13"), (3, "PC14"), (4, "PC15"), (5, "PD0"),
@@ -108,7 +108,7 @@ for no, nm in STM_L:
         label(UX - 9, yy, "3V3" if nm in ("VDDA", "VDD", "VBAT") else "GND", "left")
 
 # 主控引脚网络标号（右）
-net_r = {25: "EN", 30: "UART_TX", 31: "UART_RX", 34: "SWDIO",
+net_r = {25: "EN", 29: "SVO", 30: "UART_TX", 31: "UART_RX", 34: "SWDIO",
          37: "SWCLK", 43: "MS1", 42: "MS2", 45: "?PB8"}
 for no, nm in STM_R:
     i = [x[0] for x in STM_R].index(no)
@@ -157,7 +157,19 @@ for k, dy in enumerate(drv_y):
         yy = y0m - i * pm
         label(MX - 8, yy, mnets[no], "left")
 
-# ==================== 供电单元 ====================
+# ==================== 末端执行器：夹爪舵机 ====================
+SVX, SVY, SVW, SVH = 300, 238, 52, 44
+rect(SVX, SVY, SVX + SVW, SVY + SVH)
+text(SVX + SVW / 2, SVY + SVH - 6, 3.0, "SV1", "TEXT", "center")
+text(SVX + SVW / 2, SVY + SVH - 12, 2.4, "夹爪舵机", "TEXT", "center")
+text(SVX + SVW / 2, SVY + SVH - 18, 2.1, "MG996R 类", "TEXT", "center")
+text(SVX + SVW / 2, SVY + 4, 1.9, "PWM 50Hz / 独立 5~6V", "TEXT", "center")
+_sv = [(1, "SIG", 270, "SVO"), (2, "V+", 260, "+5V_SVO"), (3, "GND", 250, "GND")]
+for _no, _nm, _yy, _net in _sv:
+    wire(SVX - 9, _yy, SVX, _yy)
+    text(SVX - 8.2, _yy + 1.0, 1.9, str(_no), "TEXT")
+    text(SVX + 2.2, _yy - 0.8, 2.2, _nm, "TEXT")
+    label(SVX - 9, _yy, _net, "left")# ==================== 供电单元 ====================
 text(30, 46, 3.6, "供电单元")
 line(30, 42, 110, 42)
 

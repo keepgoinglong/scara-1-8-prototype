@@ -2,6 +2,11 @@
 # test_panel.ps1 -- SCARA 升降轴（J1 输出接丝杆电机）测试面板，含急停
 # 依赖：COM 口上的固件（MS 6 / E / V / M / S / P / Z 指令）
 
+# ⚠ 历史工具（2026-12-01）：与当前四轴固件协议不兼容（发 M<步数> 无轴号、解析旧 POS=），
+# 动作按钮会回 ERR axis；STEP_PER_MM=1600 也与实机 800 不符。请使用 robot_panel.ps1。
+$ans = Read-Host "此工具已过期且与现固件不兼容，确认继续请输入 YES（否则直接回车退出）"
+if ($ans -ne 'YES') { exit 0 }
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 

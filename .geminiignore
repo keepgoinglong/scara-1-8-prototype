@@ -1,0 +1,44 @@
+# 供 Gemini CLI 忽略文件（多数版本同时支持 .geminiignore / .gitignore / .aiignore）
+# 目标：只让模型看到源码、文本资料与计算结果，避免二进制文件占用上下文。
+
+# 二进制交付物（文本摘录已放在 gemini_handoff/05_文档摘录/）
+docs/*.docx
+docs/*.pdf
+docs/*.png
+docs/*.dxf
+docs/*.xlsx
+docs/~$*
+figures/*.png
+figures/*.pdf
+*.png
+
+# 计算结果大文件
+out/*.npz
+
+# 构建产物
+firmware/**/Objects/
+firmware/**/Listings/
+firmware/**/*.o
+firmware/**/*.d
+firmware/**/*.crf
+firmware/**/*.axf
+firmware/**/*.htm
+firmware/**/*.lnp
+firmware/**/*.sct
+firmware/**/*.dep
+firmware/**/*.map
+firmware/**/*.lst
+firmware/**/*.uvguix.*
+firmware/**/build.log
+firmware/**/flash2.log
+
+# Python 缓存与归档
+__pycache__/
+*.pyc
+*.zip
+*.part
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store

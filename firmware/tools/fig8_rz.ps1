@@ -12,8 +12,13 @@ param(
     [string]$Port   = 'COM12'
 )
 
+# ⚠ 历史脚本（2026-12-01 标弃用）：仅底座换算与现机一致；原 Z 轴 1600 步/mm 已与固件 800 冲突。
+# 本文件已按固件统一为 800 步/mm、A 1500、V ≤4000（5 mm/s），仍建议优先用 scara_pickplace.py。
+$ans = Read-Host "此脚本为历史演示工具，确认继续请输入 YES（否则直接回车退出）"
+if ($ans -ne 'YES') { exit 0 }
+
 $SPD_BASE = 9600.0 / 360.0     # 26.667 步/度
-$SPMM_Z   = 1600.0
+$SPMM_Z   = 800.0
 $Fz = $Fb * 2.0
 
 $sp = $null
@@ -47,8 +52,8 @@ W "S";   Start-Sleep -Milliseconds 150
 W "Z";   Start-Sleep -Milliseconds 150
 W "E 1"; Start-Sleep -Milliseconds 150
 W "MS 6"; Start-Sleep -Milliseconds 100
-W "V 16000"; Start-Sleep -Milliseconds 100
-W "A 20000"; Start-Sleep -Milliseconds 150
+W "V 4000"; Start-Sleep -Milliseconds 100
+W "A 1500"; Start-Sleep -Milliseconds 150
 Write-Output ("init: " + (Probe))
 
 # 抬到中点

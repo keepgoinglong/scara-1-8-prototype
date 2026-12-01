@@ -365,7 +365,7 @@ $cbPtGrip.Location=New-Object System.Drawing.Point -ArgumentList 274,22
 $cbPtGrip.Size=New-Object System.Drawing.Size -ArgumentList 118,24
 $cbPtGrip.DropDownStyle='DropDownList'
 $cbPtGrip.Font=New-Object System.Drawing.Font("Microsoft YaHei",8)
-[void]$cbPtGrip.Items.AddRange(@("动作 无","动作 抓 GO","动作 放 GC","动作 中 GH"))
+[void]$cbPtGrip.Items.AddRange(@("动作 无","动作 展开 GO","动作 收起 GC","动作 中位 GH"))
 $cbPtGrip.SelectedIndex=0
 $boxSmp.Controls.Add($cbPtGrip)
 
@@ -834,7 +834,7 @@ $bStop2.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 轨迹停止 ***"
 $script:path = $null
 # ---- 轨迹数据辅助 ----
 function P2S($p){
-    $tag = switch($p.g){ 'GO'{"抓"} 'GC'{"放"} 'GH'{"中"} default{"  "} }
+    $tag = switch($p.g){ 'GO'{"展"} 'GC'{"收"} 'GH'{"中"} default{"  "} }
     return ("{0,7:N1} {1,7:N1} {2,6:N1}  {3}" -f $p.x, $p.y, $p.z, $tag)
 }
 function Refresh-List {

@@ -1,6 +1,11 @@
 ﻿# fig8.ps1 -- 双轴联动画 8 字（底座 J2 + 大臂 J1）
 param([double]$Duration = 40.0, [double]$AmpBase = 20.0, [double]$AmpArm = 15.0)
 
+# ⚠ 历史脚本（2026-12-01 标弃用）：大臂仍按 11-24 旧标定 8.889 步/°（现机 2.222），
+# 在现机上运行角度会是命令的 4 倍，可能超行程。请使用 robot_panel.ps1 或 scara_pickplace.py。
+$ans = Read-Host "此脚本使用旧标定，确认继续请输入 YES（否则直接回车退出）"
+if ($ans -ne 'YES') { exit 0 }
+
 $port = 'COM12'
 $sp = $null
 for ($i = 1; $i -le 8; $i++) {
@@ -28,7 +33,7 @@ W "Z";  Start-Sleep -Milliseconds 150
 W "E 1"; Start-Sleep -Milliseconds 150
 W "MS 6"; Start-Sleep -Milliseconds 100
 W "V 2000"; Start-Sleep -Milliseconds 100
-W "A 20000"; Start-Sleep -Milliseconds 150
+W "A 1500"; Start-Sleep -Milliseconds 150
 Write-Output ("start: " + (Probe))
 
 $SPD_BASE = 9600.0 / 360.0

@@ -158,7 +158,7 @@ $boxT.Controls.Add((LB "X" 8 26 16 22));  $tbX=TB 26 24 66 "150"; $boxT.Controls
 $boxT.Controls.Add((LB "Y" 98 26 16 22)); $tbY=TB 116 24 66 "0";  $boxT.Controls.Add($tbY)
 $boxT.Controls.Add((LB "Z" 188 26 16 22));$tbZ=TB 206 24 66 "60";  $boxT.Controls.Add($tbZ)
 $btnGo=MK "移到目标" 284 22 76 32 $green 9.5; $boxT.Controls.Add($btnGo)
-$btnC2J=MK "直角→关节" 366 22 72 32 $gray 8.5; $boxT.Controls.Add($btnC2J)
+$btnC2J=MK "反解" 366 22 72 32 $gray 9.5; $boxT.Controls.Add($btnC2J)
 
 $boxT.Controls.Add((LB "θ1" 8 64 22 22));  $tbA1=TB 32 62 54 "0"; $boxT.Controls.Add($tbA1)
 $boxT.Controls.Add((LB "θ2" 92 64 22 22)); $tbA2=TB 116 62 54 "0";$boxT.Controls.Add($tbA2)
@@ -350,20 +350,28 @@ $boxJ.Controls.Add((LB "限位 ±120°｜Z 全速时升降不等臂，各自按�
 $f.Controls.Add($boxJ)
 # ===== 取点 / 路径生成 =====
 $boxSmp=New-Object System.Windows.Forms.GroupBox
-$boxSmp.Text="取点 / 路径生成（取关键点，自动直线插补）"
+$boxSmp.Text="取点 / 路径生成（可挂夹爪动作，自动直线插补）"
 $boxSmp.Location=New-Object System.Drawing.Point -ArgumentList 958,810
 $boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,96
 $boxSmp.ForeColor=[System.Drawing.Color]::LightGray
 
-$bTake =MK "① 取点" 10 20 96 30 $green 9.5
-$bGen  =MK "② 生成路径" 112 20 110 30 ([System.Drawing.Color]::FromArgb(45,120,150)) 9.5
-$bGenClr=MK "清空" 228 20 64 30 $gray 9
+$bTake =MK "① 取点" 10 20 90 30 $green 9.5
+$bGen  =MK "② 生成路径" 104 20 104 30 ([System.Drawing.Color]::FromArgb(45,120,150)) 9.5
+$bGenClr=MK "清空" 212 20 56 30 $gray 9
 $boxSmp.Controls.AddRange(@($bTake,$bGen,$bGenClr))
 
-$boxSmp.Controls.Add((LB "插补步长" 306 20 62 20))
-$tbGenStep=TB 370 18 46 "2.0"; $boxSmp.Controls.Add($tbGenStep)
-$boxSmp.Controls.Add((LB "mm" 418 20 32 20))
-$boxSmp.Controls.Add((LB "点间细分" 454 20 100 20 7 ([System.Drawing.Color]::Gray)))
+$cbPtGrip=New-Object System.Windows.Forms.ComboBox
+$cbPtGrip.Location=New-Object System.Drawing.Point -ArgumentList 274,22
+$cbPtGrip.Size=New-Object System.Drawing.Size -ArgumentList 118,24
+$cbPtGrip.DropDownStyle='DropDownList'
+$cbPtGrip.Font=New-Object System.Drawing.Font("Microsoft YaHei",8)
+[void]$cbPtGrip.Items.AddRange(@("动作 无","动作 抓 GO","动作 放 GC","动作 中 GH"))
+$cbPtGrip.SelectedIndex=0
+$boxSmp.Controls.Add($cbPtGrip)
+
+$boxSmp.Controls.Add((LB "步长" 398 24 30 20))
+$tbGenStep=TB 430 20 44 "2.0"; $boxSmp.Controls.Add($tbGenStep)
+$boxSmp.Controls.Add((LB "mm" 476 24 32 20))
 
 $lblSmp=LB "已取 0 点 ｜ 路径 0 点" 10 58 560 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
 $boxSmp.Controls.Add($lblSmp)
@@ -719,12 +727,32 @@ $bStop2.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 轨迹停止 ***"
 
 # ---- 取点 / 路径生成 ----
 $script:path = $null
+# ---- 轨迹数据辅助 ----
+function P2S($p){
+    $tag = switch($p.g){ 'GO'{"抓"} 'GC'{"放"} 'GH'{"中"} default{"  "} }
+    return ("{0,7:N1} {1,7:N1} {2,6:N1}  {3}" -f $p.x, $p.y, $p.z, $tag)
+}
+function Refresh-List {
+    $lstP.BeginUpdate()
+    $lstP.Items.Clear()
+    for($i=0;$i -lt $script:prog.Count;$i++){
+        [void]$lstP.Items.Add(("{0,2}. " -f ($i+1)) + (P2S $script:prog[$i]))
+    }
+    $lstP.EndUpdate()
+    $script:lastPose = ''
+    try { Draw3D $script:cur.th1 $script:cur.th2 $script:cur.th3 $script:cur.z } catch { }
+}
+function AddPoint([double]$x,[double]$y,[double]$z,[string]$g){
+    [void]$script:prog.Add([pscustomobject]@{ x=$x; y=$y; z=$z; g=$g })
+    Refresh-List
+}
 function UpdateSmpLabel {
     $lblSmp.Text = ("已取 {0} 点 ｜ 路径 {1} 点" -f $script:prog.Count, $(if($script:path){$script:path.Count}else{0}))
 }
 $bTake.Add_Click({
     $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
-    AddPoint $p[0] $p[1] $script:cur.z ''
+    $g = switch($cbPtGrip.SelectedIndex){ 1{"GO"} 2{"GC"} 3{"GH"} default{""} }
+    AddPoint $p[0] $p[1] $script:cur.z $g
     UpdateSmpLabel
     Log ("取点 {0}: X={1:N1} Y={2:N1} Z={3:N1}  r={4:N1}" -f $script:prog.Count,$p[0],$p[1],$script:cur.z,$p[2])
 })
@@ -742,7 +770,8 @@ $bGen.Add_Click({
         $n = [int][math]::Ceiling($d / $st); if($n -lt 1){ $n = 1 }
         for($k=0;$k -lt $n;$k++){
             $u = $k / [double]$n
-            [void]$path.Add([pscustomobject]@{ x=$a.x+$dx*$u; y=$a.y+$dy*$u; z=$a.z+$dz*$u; g='' })
+            $gg = if($k -eq ($n-1)){ $b.g } else { '' }
+              [void]$path.Add([pscustomobject]@{ x=$a.x+$dx*$u; y=$a.y+$dy*$u; z=$a.z+$dz*$u; g=$gg })
         }
     }
     $lastP = $script:prog[$script:prog.Count-1]

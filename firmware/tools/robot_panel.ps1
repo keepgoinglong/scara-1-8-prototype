@@ -348,33 +348,24 @@ $boxJ.Controls.Add($chkZFast)
 
 $boxJ.Controls.Add((LB "限位 ±120°｜Z 全速时升降不等臂，各自按上限运行" 12 106 540 20 7.5 ([System.Drawing.Color]::Gray)))
 $f.Controls.Add($boxJ)
-# ===== 点采样（边动边记，自动去重）=====
+# ===== 取点 / 路径生成 =====
 $boxSmp=New-Object System.Windows.Forms.GroupBox
-$boxSmp.Text="点采样（边动边记，自动生成有序路径）"
+$boxSmp.Text="取点 / 路径生成（取关键点，自动直线插补）"
 $boxSmp.Location=New-Object System.Drawing.Point -ArgumentList 958,810
-$boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,86
+$boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,96
 $boxSmp.ForeColor=[System.Drawing.Color]::LightGray
 
-$bSmpOn =MK "● 开始采样" 10 20 108 30 ([System.Drawing.Color]::FromArgb(150,60,60)) 9
-$bSmpOff=MK "■ 停止" 122 20 74 30 $gray 9
-$bSmpClr=MK "清除采样点" 200 20 100 30 $gray 8.5
-$boxSmp.Controls.AddRange(@($bSmpOn,$bSmpOff,$bSmpClr))
+$bTake =MK "① 取点" 10 20 96 30 $green 9.5
+$bGen  =MK "② 生成路径" 112 20 110 30 ([System.Drawing.Color]::FromArgb(45,120,150)) 9.5
+$bGenClr=MK "清空" 228 20 64 30 $gray 9
+$boxSmp.Controls.AddRange(@($bTake,$bGen,$bGenClr))
 
-$boxSmp.Controls.Add((LB "间隔" 312 26 32 20))
-$tbSmpMs=TB 346 22 46 "100"; $boxSmp.Controls.Add($tbSmpMs)
-$boxSmp.Controls.Add((LB "ms" 394 26 30 20))
-$boxSmp.Controls.Add((LB "间距" 424 26 32 20))
-$tbSmpMm=TB 458 22 46 "2.0"; $boxSmp.Controls.Add($tbSmpMm)
-$boxSmp.Controls.Add((LB "mm" 506 26 32 20))
+$boxSmp.Controls.Add((LB "插补步长" 306 20 62 20))
+$tbGenStep=TB 370 18 46 "2.0"; $boxSmp.Controls.Add($tbGenStep)
+$boxSmp.Controls.Add((LB "mm" 418 20 32 20))
+$boxSmp.Controls.Add((LB "点间细分" 454 20 100 20 7 ([System.Drawing.Color]::Gray)))
 
-$chkStatic=New-Object System.Windows.Forms.CheckBox
-$chkStatic.Text="仅静止时采样"
-$chkStatic.Location=New-Object System.Drawing.Point -ArgumentList 430,56
-$chkStatic.Size=New-Object System.Drawing.Size -ArgumentList 150,22
-$chkStatic.ForeColor=[System.Drawing.Color]::LightGray
-$chkStatic.Checked=$true
-$boxSmp.Controls.Add($chkStatic)
-$lblSmp=LB "已采样 0 点（未开始）" 10 58 410 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
+$lblSmp=LB "已取 0 点 ｜ 路径 0 点" 10 58 560 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
 $boxSmp.Controls.Add($lblSmp)
 $f.Controls.Add($boxSmp)
 $txtLog=New-Object System.Windows.Forms.TextBox
@@ -615,6 +606,28 @@ $btnC2J.Add_Click({
         $tbA4.Text=$tbZ.Text
         Log ("反解: θ1={0:N2} θ2={1:N2} θ3={2:N2}" -f $tbA1.Text,$tbA2.Text,$tbA3.Text)
     } else { Log ("不可达 r={0:N1}" -f $r) } })
+# ================= 点动 / 寸动（事件绑定）=================
+$step = {
+    $i = $cbStep.SelectedIndex
+    if($i -lt 0){ return 2.0 }
+    return [double]@(0.5,1,2,5,10)[$i]
+}
+$bT1p.Add_Click({ $s = & $step; MoveJoint ($script:cur.th1 + $s) $script:cur.th2 $script:cur.th3 $script:cur.z })
+$bT1m.Add_Click({ $s = & $step; MoveJoint ($script:cur.th1 - $s) $script:cur.th2 $script:cur.th3 $script:cur.z })
+$bT2p.Add_Click({ $s = & $step; MoveJoint $script:cur.th1 ($script:cur.th2 + $s) $script:cur.th3 $script:cur.z })
+$bT2m.Add_Click({ $s = & $step; MoveJoint $script:cur.th1 ($script:cur.th2 - $s) $script:cur.th3 $script:cur.z })
+$bT3p.Add_Click({ $s = & $step; MoveJoint $script:cur.th1 $script:cur.th2 ($script:cur.th3 + $s) $script:cur.z })
+$bT3m.Add_Click({ $s = & $step; MoveJoint $script:cur.th1 $script:cur.th2 ($script:cur.th3 - $s) $script:cur.z })
+$bZp.Add_Click({ $s = & $step; ZMoveTo ([math]::Min($Z_MAX, $script:cur.z + $s)) })
+$bZm.Add_Click({ $s = & $step; ZMoveTo ([math]::Max($Z_MIN, $script:cur.z - $s)) })
+$bHome.Add_Click({ MoveJoint 0 0 0 $script:cur.z; Log "θ1/θ2/θ3 回零位" })
+$bNow.Add_Click({
+    $tbA1.Text="{0:N2}" -f $script:cur.th1; $tbA2.Text="{0:N2}" -f $script:cur.th2
+    $tbA3.Text="{0:N2}" -f $script:cur.th3; $tbA4.Text="{0:N1}" -f $script:cur.z
+    $fk = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
+    $tbX.Text="{0:N1}" -f $fk[0]; $tbY.Text="{0:N1}" -f $fk[1]; $tbZ.Text="{0:N1}" -f $script:cur.z
+    Log ("已填入当前位姿: θ1={0:N1} θ2={1:N1} θ3={2:N1} z={3:N1}" -f $script:cur.th1,$script:cur.th2,$script:cur.th3,$script:cur.z)
+})
 $bDel.Add_Click({ if($lstP.SelectedIndex -ge 0){ $i=$lstP.SelectedIndex; $script:prog.RemoveAt($i); Refresh-List } })
 $bClr.Add_Click({ $script:prog.Clear(); Refresh-List; Log "轨迹已清空" })
 $bUp.Add_Click({
@@ -671,17 +684,19 @@ function WaitArrive([double]$tx,[double]$ty,[double]$tz,[int]$timeoutMs=25000){
 }
 
 $bRun.Add_Click({
-    if($script:prog.Count -eq 0){ Log "轨迹为空"; return }
+    $src = $script:prog
+    if($script:path -and $script:path.Count -gt 0){ $src = $script:path }
+    if($src.Count -eq 0){ Log "没有可运行的点"; return }
     $script:run=$true
-    Log ("=== 运行 {0} 点（到位握手）===" -f $script:prog.Count)
+    Log ("=== 运行 {0} 点（到位握手，{1}）===" -f $src.Count, $(if($src -eq $script:path){"插补路径"}else{"取点序列"}))
     $idx=0; $bad=0
-    foreach($p in $script:prog){
+    foreach($p in $src){
         $idx++
         if(-not $script:run){ Log "用户中止"; break }
         $rr = [math]::Sqrt($p.x*$p.x + $p.y*$p.y)
         if($rr -lt 48 -or $rr -gt 252){
             $bad++
-            Log ("[{0}/{1}] 跳过：X={2:N1} Y={3:N1} r={4:N1} 超出可达域 50~250" -f $idx,$script:prog.Count,$p.x,$p.y,$rr)
+            Log ("[{0}/{1}] 跳过：X={2:N1} Y={3:N1} r={4:N1} 超出可达域 50~250" -f $idx,$src.Count,$p.x,$p.y,$rr)
             continue
         }
         Log ("[{0}/{1}] → X={2:N1} Y={3:N1} Z={4:N1}  r={5:N1}" -f $idx,$script:prog.Count,$p.x,$p.y,$p.z,$rr)
@@ -702,58 +717,45 @@ $bRun.Add_Click({
 })
 $bStop2.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 轨迹停止 ***" })
 
-# ---- 点采样 ----
-$script:smpOn = $false
-$script:smpTimer = New-Object System.Windows.Forms.Timer
-$script:smpTimer.Interval = 100
-$script:smpKeyPrev = ''
-$script:smpSkip = 0
-$script:smpBad = 0
-$script:smpTimer.Add_Tick({
-    if(-not $script:smpOn){ return }
-    if(-not ($script:sp -and $script:sp.IsOpen)){ $lblSmp.Text="未连接串口，采样暂停"; return }
-    try {
-        $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
-        $x = [double]$p[0]; $y = [double]$p[1]; $z = [double]$script:cur.z
-        $key = "{0:N1}|{1:N1}|{2:N1}" -f $x,$y,$z
-        $moved = ($key -ne $script:smpKeyPrev)
-        $script:smpKeyPrev = $key
-        if($chkStatic.Checked -and $moved){ return }     # 仅在静止时记录
-        $r = [math]::Sqrt($x*$x + $y*$y)
-        if($r -lt 50 -or $r -gt 250){ $script:smpBad++; return }   # 超出可达域
-        $thr = [double]$tbSmpMm.Text
-        if($script:prog.Count -gt 0){
-            $last = $script:prog[$script:prog.Count-1]
-            $d = [math]::Sqrt([math]::Pow($x-$last.x,2) + [math]::Pow($y-$last.y,2) + [math]::Pow($z-$last.z,2))
-            if($d -lt $thr){ return }
-            if($d -gt 60){ $script:smpSkip++; return }   # 跳变，判定为丢步/串点
+# ---- 取点 / 路径生成 ----
+$script:path = $null
+function UpdateSmpLabel {
+    $lblSmp.Text = ("已取 {0} 点 ｜ 路径 {1} 点" -f $script:prog.Count, $(if($script:path){$script:path.Count}else{0}))
+}
+$bTake.Add_Click({
+    $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
+    AddPoint $p[0] $p[1] $script:cur.z ''
+    UpdateSmpLabel
+    Log ("取点 {0}: X={1:N1} Y={2:N1} Z={3:N1}  r={4:N1}" -f $script:prog.Count,$p[0],$p[1],$script:cur.z,$p[2])
+})
+$bGen.Add_Click({
+    if($script:prog.Count -lt 2){ Log "至少需要 2 个点才能生成路径"; return }
+    $st = [double]$tbGenStep.Text
+    if($st -lt 0.5){ $st = 0.5 }
+    $path = New-Object System.Collections.ArrayList
+    $total = 0.0
+    for($i=0;$i -lt $script:prog.Count-1;$i++){
+        $a = $script:prog[$i]; $b = $script:prog[$i+1]
+        $dx=$b.x-$a.x; $dy=$b.y-$a.y; $dz=$b.z-$a.z
+        $d = [math]::Sqrt($dx*$dx + $dy*$dy + $dz*$dz)
+        $total += $d
+        $n = [int][math]::Ceiling($d / $st); if($n -lt 1){ $n = 1 }
+        for($k=0;$k -lt $n;$k++){
+            $u = $k / [double]$n
+            [void]$path.Add([pscustomobject]@{ x=$a.x+$dx*$u; y=$a.y+$dy*$u; z=$a.z+$dz*$u; g='' })
         }
-        AddPoint $x $y $z ''
-        $lblSmp.Text = ("已采样 {0} 点（滤除越界 {1} / 跳变 {2}）" -f $script:prog.Count,$script:smpBad,$script:smpSkip)
-    } catch { }
+    }
+    $lastP = $script:prog[$script:prog.Count-1]
+    [void]$path.Add([pscustomobject]@{ x=$lastP.x; y=$lastP.y; z=$lastP.z; g=$lastP.g })
+    $script:path = $path
+    UpdateSmpLabel
+    $script:lastPose = ''
+    try { Draw3D $script:cur.th1 $script:cur.th2 $script:cur.th3 $script:cur.z } catch { }
+    Log ("已生成路径 {0} 点：源点 {1} 个，总长 {2:N1} mm，步长 {3:N1} mm" -f $path.Count,$script:prog.Count,$total,$st)
 })
-$bSmpOn.Add_Click({
-    if(-not ($script:sp -and $script:sp.IsOpen)){ Log "请先连接串口"; return }
-    $ms = [int]$tbSmpMs.Text
-    if($ms -lt 30){ $ms = 30 }; if($ms -gt 2000){ $ms = 2000 }
-    $script:smpTimer.Interval = $ms
-    $script:smpOn = $true
-    $script:smpBad = 0; $script:smpSkip = 0; $script:smpKeyPrev = ''
-    $script:smpTimer.Start()
-    $bSmpOn.BackColor = [System.Drawing.Color]::FromArgb(220,80,80)
-    Log ("● 开始采样：间隔 {0} ms，最小间距 {1} mm" -f $ms, $tbSmpMm.Text)
-})
-$bSmpOff.Add_Click({
-    $script:smpOn = $false
-    $script:smpTimer.Stop()
-    $bSmpOn.BackColor = [System.Drawing.Color]::FromArgb(150,60,60)
-    $lblSmp.Text = ("已采样 {0} 点（已停止）" -f $script:prog.Count)
-    Log ("■ 采样结束，共 {0} 点；可点『运行路径』回放" -f $script:prog.Count)
-})
-$bSmpClr.Add_Click({
-    $script:prog.Clear(); Refresh-List
-    $lblSmp.Text = "已采样 0 点（已清除）"
-    Log "采样点已清除"
+$bGenClr.Add_Click({
+    $script:prog.Clear(); $script:path = $null; Refresh-List; UpdateSmpLabel
+    Log "已清空取点与路径"
 })
 # 存盘 / 读盘
 $bSave.Add_Click({
@@ -895,9 +897,10 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
 
     # ---- 轨迹预览 ----
     try {
-        if($script:prog -and $script:prog.Count -gt 0){
+        $preview = if($script:path -and $script:path.Count -gt 0){ $script:path } else { $script:prog }
+        if($preview -and $preview.Count -gt 0){
             $pts = New-Object System.Collections.ArrayList
-            foreach($pp in $script:prog){
+            foreach($pp in $preview){
                 $q = & $proj $pp.x $pp.y $pp.z
                 [void]$pts.Add((New-Object System.Drawing.PointF($q[0],$q[1])))
             }
@@ -915,7 +918,7 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $g.DrawString(("X {0:N1}  Y {1:N1}" -f $tipx,$tipy), $fnt, $brG, 10, 100)
     $g.DrawString(("视角 az {0:N0}°  el {1:N0}°  x{2:N2}" -f $az,$el,$script:zoom), $fnt,
                   (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(110,120,135))), 10, $h-20)
-    $g.DrawString(("轨迹 {0} 点" -f $script:prog.Count), $fnt,
+    $g.DrawString(("轨迹 {0} 点" -f $(if($script:path){$script:path.Count}else{$script:prog.Count})), $fnt,
                   (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,200,120))), $w-80, 8)
 
     # ---- 标尺 ----

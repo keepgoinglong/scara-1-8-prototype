@@ -849,10 +849,13 @@ function Refresh-List {
 }
 function AddPoint([double]$x,[double]$y,[double]$z,[string]$g){
     [void]$script:prog.Add([pscustomobject]@{ x=$x; y=$y; z=$z; g=$g })
+    $script:path = $null          # 取点/改点后旧路径失效，需重新生成
+    try { UpdateSmpLabel } catch { }
     Refresh-List
 }
 function UpdateSmpLabel {
-    $lblSmp.Text = ("已取 {0} 点 ｜ 路径 {1} 点" -f $script:prog.Count, $(if($script:path){$script:path.Count}else{0}))
+    $pt = if($script:path){ ("{0} 点" -f $script:path.Count) } else { "未生成（请点②）" }
+    $lblSmp.Text = ("已取 {0} 点 ｜ 路径 {1}" -f $script:prog.Count, $pt)
 }
 $bTake.Add_Click({
     $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
@@ -879,8 +882,6 @@ $bGen.Add_Click({
               [void]$path.Add([pscustomobject]@{ x=$a.x+$dx*$u; y=$a.y+$dy*$u; z=$a.z+$dz*$u; g=$gg })
         }
     }
-    $lastP = $script:prog[$script:prog.Count-1]
-    [void]$path.Add([pscustomobject]@{ x=$lastP.x; y=$lastP.y; z=$lastP.z; g=$lastP.g })
     $script:path = $path
     UpdateSmpLabel
     $script:lastPose = ''
@@ -991,8 +992,7 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $g.DrawLine($penAxY, $o[0],$o[1], $yy[0],$yy[1])
     $g.DrawString("+X", $fntT, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(220,120,120))), $xx[0]+3, $xx[1]-7)
     $g.DrawString("+Y", $fntT, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,210,150))), $yy[0]+3, $yy[1]-7)
-    $g.DrawString("θ1=0 → +X ｜ 俯视顺时针为正（+θ 向 -Y）｜ r 50~250", $fnt,
-                  (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,130,145))), 10, 116)
+    # 图例已并入左上数据区
 
     # ---- 基座 ----
     $base0 = & $proj 0 0 0
@@ -1043,18 +1043,25 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
         }
     } catch { }
 
-    # ---- 文字 ----
-    $g.DrawString(("θ1 {0:N1}°" -f $t1), $fntT, $brG, 10, 8)
-    $g.DrawString(("θ2 {0:N1}°" -f $t2), $fntT, $brG, 10, 26)
-    $g.DrawString(("θ3 {0:N1}°" -f $t3), $fntT, $brG, 10, 44)
-    $g.DrawString(("z  {0:N1} mm" -f $z), $fntT, $brG, 10, 62)
-    $g.DrawString(("r  {0:N1} mm" -f $r), $fntT, $brG, 10, 80)
-    $g.DrawString(("X {0:N1}  Y {1:N1}" -f $tipx,$tipy), $fnt, $brG, 10, 100)
-    $g.DrawString(("视角 az {0:N0}°  el {1:N0}°  x{2:N2}" -f $az,$el,$script:zoom), $fnt,
-                  (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(110,120,135))), 10, $h-20)
+    # ---- 三轴数据（含步数、限位余量）----
+    $pos1=[int][math]::Round($t1*$SPD_TH1); $pos2=[int][math]::Round($t2*$SPD_TH2)
+    $pos3=[int][math]::Round($t3*$SPD_TH3); $pos4=[int][math]::Round($z*$SPMM_Z)
+    $m1=$LIM_TH1-[math]::Abs($t1); $m2=$LIM_TH2-[math]::Abs($t2); $m3=$LIM_TH3-[math]::Abs($t3)
+    $mz=[math]::Min($z-$Z_MIN, $Z_MAX-$z)
+    $brWt = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(215,225,235))
+    $brDim= New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(130,140,155))
+    $brWarn=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(235,150,90))
+    $g.DrawString("轴     角度      步数        余量", $fnt, $brDim, 8, 4)
+    $g.DrawString(("θ1 {0,7:N1}° {1,8}  {2,5:N1}°" -f $t1,$pos1,$m1), $fnt, $(if($m1 -lt 8){$brWarn}else{$brWt}), 8, 22)
+    $g.DrawString(("θ2 {0,7:N1}° {1,8}  {2,5:N1}°" -f $t2,$pos2,$m2), $fnt, $(if($m2 -lt 8){$brWarn}else{$brWt}), 8, 40)
+    $g.DrawString(("θ3 {0,7:N1}° {1,8}  {2,5:N1}°" -f $t3,$pos3,$m3), $fnt, $(if($m3 -lt 8){$brWarn}else{$brWt}), 8, 58)
+    $g.DrawString(("z  {0,7:N1}mm {1,8}  {2,5:N1}mm" -f $z,$pos4,$mz), $fnt, $(if($mz -lt 5){$brWarn}else{$brWt}), 8, 76)
+    $g.DrawString(("r  {0:N1}mm  X {1:N1}  Y {2:N1}" -f $r,$tipx,$tipy), $fnt, $brG, 8, 96)
+    $g.DrawString(("腕向 {0:N1}°  L1 {1:N0} L2 {2:N0}" -f (FKWrist $t1 $t2 $t3), $script:L1, $script:L2), $fnt, $brDim, 8, 112)
+    $g.DrawString("俯视顺时针为正 (+θ → -Y)", $fnt, $brDim, 8, 128)
+    $g.DrawString(("视角 az {0:N0}° el {1:N0}° x{2:N2}" -f $az,$el,$script:zoom), $fnt, $brDim, 8, $h-20)
     $g.DrawString(("轨迹 {0} 点" -f $(if($script:path){$script:path.Count}else{$script:prog.Count})), $fnt,
                   (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,200,120))), $w-80, 8)
-
     # ---- 标尺 ----
     $s1 = & $proj 0 0 0; $s2 = & $proj 50 0 0
     $g.DrawLine($penBase, $s1[0], $h-12, $s2[0], $h-12)

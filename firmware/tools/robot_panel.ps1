@@ -691,37 +691,142 @@ function WaitArrive([double]$tx,[double]$ty,[double]$tz,[int]$timeoutMs=25000){
     return 'timeout'
 }
 
+# ---- 关节到位等待（按关节角，不依赖笛卡尔换算）----
+function WaitArriveJ([double]$t1,[double]$t2,[double]$t3,[double]$z,[int]$timeoutMs=20000){
+    $sw=[Diagnostics.Stopwatch]::StartNew(); $last=''; $still=0
+    while($sw.ElapsedMilliseconds -lt $timeoutMs){
+        Start-Sleep -Milliseconds 60
+        try { [System.Windows.Forms.Application]::DoEvents() } catch { }
+        if(-not $script:run){ return 'abort' }
+        $e1=[math]::Abs($script:cur.th1-$t1); $e2=[math]::Abs($script:cur.th2-$t2)
+        $e3=[math]::Abs($script:cur.th3-$t3); $e4=[math]::Abs($script:cur.z-$z)
+        if($e1 -lt 0.6 -and $e2 -lt 0.6 -and $e3 -lt 0.6 -and $e4 -lt 0.35){ return 'ok' }
+        $key = "{0:N1}|{1:N1}|{2:N1}|{3:N1}" -f $script:cur.th1,$script:cur.th2,$script:cur.th3,$script:cur.z
+        if($key -eq $last){ $still++ } else { $still=0; $last=$key }
+        if($still -ge 25){ return 'stall' }
+    }
+    return 'timeout'
+}
+
+# ---- 发送一个「块」：多轴按时间协调，一次下发 ----
+function SendChunk([int]$d1,[int]$d2,[int]$d3,[int]$d4){
+    $k = $script:pct / 100.0
+    $caps = @{
+        $AX_BASE = $script:V_TH1 * $SPD_TH1 * $k
+        $AX_ARM1 = $script:V_TH2 * $SPD_TH2 * $k
+        $AX_ARM2 = $script:V_TH3 * $SPD_TH3 * $k
+        $AX_Z    = $script:V_Z   * $SPMM_Z  * $k
+    }
+    $ds = @{ $AX_BASE=$d1; $AX_ARM1=$d2; $AX_ARM2=$d3; $AX_Z=$d4 }
+    $T = 0.05
+    foreach($ax in $ds.Keys){
+        if([math]::Abs($ds[$ax]) -gt 0){
+            $cap = $caps[$ax]; if($cap -lt 20){ $cap = 20 }
+            $tt = [math]::Abs($ds[$ax]) / $cap
+            if($tt -gt $T){ $T = $tt }
+        }
+    }
+    foreach($ax in $ds.Keys){
+        if([math]::Abs($ds[$ax]) -gt 0){
+            $v = [int][math]::Round([math]::Abs($ds[$ax]) / $T)
+            if($v -lt 20){ $v = 20 }
+            if($v -gt 15900){ $v = 15900 }
+            Send-Cmd ("V" + $ax + " " + $v)
+        }
+    }
+    if($d2 -ne 0){ Send-Cmd ("M1 " + $d2) }
+    if($d1 -ne 0){ Send-Cmd ("M2 " + $d1) }
+    if($d4 -ne 0){ Send-Cmd ("M3 " + $d4) }
+    if($d3 -ne 0){ Send-Cmd ("M4 " + $d3) }
+}
+
 $bRun.Add_Click({
     $src = $script:prog
     if($script:path -and $script:path.Count -gt 0){ $src = $script:path }
     if($src.Count -eq 0){ Log "没有可运行的点"; return }
-    $script:run=$true
-    Log ("=== 运行 {0} 点（到位握手，{1}）===" -f $src.Count, $(if($src -eq $script:path){"插补路径"}else{"取点序列"}))
-    $idx=0; $bad=0
-    foreach($p in $src){
-        $idx++
-        if(-not $script:run){ Log "用户中止"; break }
-        $rr = [math]::Sqrt($p.x*$p.x + $p.y*$p.y)
-        if($rr -lt 48 -or $rr -gt 252){
-            $bad++
-            Log ("[{0}/{1}] 跳过：X={2:N1} Y={3:N1} r={4:N1} 超出可达域 50~250" -f $idx,$src.Count,$p.x,$p.y,$rr)
+
+    # ---------- 1) 转成关节角序列 ----------
+    $jt = New-Object System.Collections.ArrayList
+    $absTool = $script:cur.th1 + $script:cur.th2 + $script:cur.th3
+    $skip = 0
+    foreach($q in $src){
+        $rr = [math]::Sqrt($q.x*$q.x + $q.y*$q.y)
+        if($rr -lt 48 -or $rr -gt 252){ [void]$jt.Add($null); $skip++; continue }
+        $sol = IKCart $q.x $q.y
+        if($null -eq $sol){ [void]$jt.Add($null); $skip++; continue }
+        $t1=[double]$sol[0]; $t2=[double]$sol[1]
+        $t3=Clamp ($absTool - ($t1+$t2)) (-$LIM_TH3) $LIM_TH3
+        [void]$jt.Add([pscustomobject]@{ t1=$t1; t2=$t2; t3=$t3; z=[double]$q.z; g=$q.g })
+    }
+    if($skip -gt 0){ Log ("跳过 {0} 个不可达点" -f $skip) }
+
+    $script:run = $true
+    $script:chunkCount = 0; $script:badCount = 0
+    Log ("=== 运行路径：{0} 点（{1}）===" -f $src.Count, $(if($src -eq $script:path){"插补路径"}else{"取点序列"}))
+
+    $prevT1=$script:cur.th1; $prevT2=$script:cur.th2; $prevT3=$script:cur.th3; $prevZ=$script:cur.z
+    $accD1=0; $accD2=0; $accD3=0; $accD4=0; $accN=0
+    $curT1=$prevT1; $curT2=$prevT2; $curT3=$prevT3; $curZ=$prevZ
+
+    foreach($j in $jt){
+        if(-not $script:run){ break }
+        if($null -eq $j){ continue }
+
+        $s1=[int][math]::Round(($j.t1-$prevT1)*$SPD_TH1)
+        $s2=[int][math]::Round(($j.t2-$prevT2)*$SPD_TH2)
+        $s3=[int][math]::Round(($j.t3-$prevT3)*$SPD_TH3)
+        $s4=[int][math]::Round(($j.z -$prevZ )*$SPMM_Z)
+        $hasG = [bool]$j.g
+        $rev = (($s1 -ne 0 -and $accD1 -ne 0 -and [math]::Sign($s1) -ne [math]::Sign($accD1)) -or
+                ($s2 -ne 0 -and $accD2 -ne 0 -and [math]::Sign($s2) -ne [math]::Sign($accD2)) -or
+                ($s3 -ne 0 -and $accD3 -ne 0 -and [math]::Sign($s3) -ne [math]::Sign($accD3)) -or
+                ($s4 -ne 0 -and $accD4 -ne 0 -and [math]::Sign($s4) -ne [math]::Sign($accD4)))
+
+        # 换向：先把已有块走完停稳，再继续
+        if($rev -and $accN -gt 0){
+            SendChunk $accD1 $accD2 $accD3 $accD4
+            $script:chunkCount++
+            $st = WaitArriveJ $curT1 $curT2 $curT3 $curZ 20000
+            if($st -ne 'ok'){ $script:badCount++; Log ("  ⚠ 换向点未到位（{0}）" -f $st) }
+            $accD1=0;$accD2=0;$accD3=0;$accD4=0;$accN=0
+            if(-not $script:run){ break }
+        }
+
+        $accD1+=$s1; $accD2+=$s2; $accD3+=$s3; $accD4+=$s4; $accN++
+        $prevT1=$j.t1; $prevT2=$j.t2; $prevT3=$j.t3; $prevZ=$j.z
+        $curT1=$j.t1; $curT2=$j.t2; $curT3=$j.t3; $curZ=$j.z
+
+        # 夹爪点：走到此点停稳后执行动作
+        if($hasG){
+            SendChunk $accD1 $accD2 $accD3 $accD4
+            $script:chunkCount++
+            $accD1=0;$accD2=0;$accD3=0;$accD4=0;$accN=0
+            $st = WaitArriveJ $curT1 $curT2 $curT3 $curZ 20000
+            if($st -ne 'ok'){ $script:badCount++; Log ("  ⚠ 夹爪点未到位（{0}）" -f $st) }
+            if($script:run){
+                Log ("  ★ 夹爪动作 {0}：X={1:N1} Y={2:N1} Z={3:N1}" -f $j.g,$j.t1,$j.t2,$j.t3)
+                Send-Cmd $j.g
+                Start-Sleep -Milliseconds 900
+            }
             continue
         }
-        Log ("[{0}/{1}] → X={2:N1} Y={3:N1} Z={4:N1}  r={5:N1}" -f $idx,$script:prog.Count,$p.x,$p.y,$p.z,$rr)
-        MoveCart $p.x $p.y $p.z
-        $st = WaitArrive $p.x $p.y $p.z 12000
-        if($st -ne 'ok'){
-            $bad++
-            Log ("  ⚠ 未到位（{0}），继续下一点" -f $st)
-        }
-        if($p.g -and $script:run){
-            Send-Cmd $p.g
-            Log ("  夹爪动作 {0}" -f $p.g)
-            Start-Sleep -Milliseconds 900
+
+        # 满 16 点→续发下一块（不等停，靠固件队列衔接）
+        if($accN -ge 16){
+            SendChunk $accD1 $accD2 $accD3 $accD4
+            $script:chunkCount++
+            $accD1=0;$accD2=0;$accD3=0;$accD4=0;$accN=0
         }
     }
+
+    if($accN -gt 0 -and $script:run){
+        SendChunk $accD1 $accD2 $accD3 $accD4
+        $script:chunkCount++
+        $st = WaitArriveJ $curT1 $curT2 $curT3 $curZ 20000
+        if($st -ne 'ok'){ $script:badCount++ }
+    }
     $script:run=$false
-    if($bad -gt 0){ Log ("=== 结束，{0} 点未到位 ===" -f $bad) } else { Log "=== 全部到位 ===" }
+    Log ("=== 结束：{0} 段连续运动，{1} 处未到位 ===" -f $script:chunkCount,$script:badCount)
 })
 $bStop2.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 轨迹停止 ***" })
 

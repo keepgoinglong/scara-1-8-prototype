@@ -28,7 +28,7 @@
 #define NAXIS           4
 #define TICK_HZ         100000U
 #define TICK_PER_MS     (TICK_HZ / 1000U)
-#define MAX_FREQ        16000U
+#define MAX_FREQ        40000U
 #define MIN_FREQ        10U
 #define CREEP_FREQ      50U
 
@@ -49,7 +49,7 @@
 /* ===== Z 升降软限位（相对零点）=====
    行程 184 mm，留余量取 0 ~ 174 mm
    ★ 实测 800 步/mm（1/8 细分）：174 mm × 800 = 139200 步 */
-#define LIM_Z_MAX       139200L      /* 174 mm @800 步/mm */
+#define LIM_Z_MAX       544000L      /* 170 mm @3200 步/mm（1/32） */
 #define LIM_Z_MIN       0L
 
 #define LIM_J2_STEPS    1600     /* ±120° @13.333 步/° */
@@ -108,7 +108,8 @@ static volatile uint32_t v_ax[NAXIS] = {2000, 2000, 2000, 2000};
 /* 各轴方向取反：1 = 与硬件默认相反
    J3（索引2）实测 M3 正数向下，取反使其向上 */
 static const uint8_t DIR_INV[NAXIS] = {0, 0, 1, 0};   /* 每轴速度 */
-static volatile uint32_t accel_hz2 = 12000;
+static volatile uint32_t accel_hz2     = 8000;   /* 全局默认 */
+static volatile uint32_t accel_ax[NAXIS] = {8000, 8000, 8000, 8000};  /* 各轴独立 */
 static volatile uint8_t  enabled   = 0;
 static volatile uint16_t t_ms      = 0;
 static volatile uint8_t  ms_flag   = 0;
@@ -424,35 +425,35 @@ static void Tick_1ms(void)
     uint64_t q;
 
     for (i = 0; i < NAXIS; i++) {
-        /* 运行中越限保护 */
-        if (i == 0 && (pos[0] > LIM_J1_STEPS || pos[0] < -LIM_J1_STEPS)) {
-            todo[0] = 0; f_tgt[0] = 0; f_cur[0] = 0;
-            continue;
-        }
-        if (i == 1 && (pos[1] > LIM_J2_STEPS || pos[1] < -LIM_J2_STEPS)) {
-            todo[1] = 0; f_tgt[1] = 0; f_cur[1] = 0;
-            continue;
-        }
-        if (i == 2 && (pos[2] > LIM_Z_MAX || pos[2] < LIM_Z_MIN)) {
-            todo[2] = 0; f_tgt[2] = 0; f_cur[2] = 0;
-            continue;
-        }
-        if (i == 3 && (pos[3] > LIM_J4_STEPS || pos[3] < -LIM_J4_STEPS)) {
-            todo[3] = 0; f_tgt[3] = 0; f_cur[3] = 0;
-            continue;
+        /* 运行中越限保护：只在"继续朝越界方向"时刹车；
+           已停在限位上时反方向指令必须放行，否则会永久锁死 */
+        {
+            long hi2 = 0, lo2 = 0;
+            if (i == 0) { hi2 = LIM_J1_STEPS;  lo2 = -LIM_J1_STEPS; }
+            if (i == 1) { hi2 = LIM_J2_STEPS;  lo2 = -LIM_J2_STEPS; }
+            if (i == 2) { hi2 = LIM_Z_MAX;     lo2 = LIM_Z_MIN; }
+            if (i == 3) { hi2 = LIM_J4_STEPS;  lo2 = -LIM_J4_STEPS; }
+            if (pos[i] >= hi2 && todo[i] > 0) {
+                todo[i] = 0; f_tgt[i] = 0; f_cur[i] = 0;
+                continue;
+            }
+            if (pos[i] <= lo2 && todo[i] < 0) {
+                todo[i] = 0; f_tgt[i] = 0; f_cur[i] = 0;
+                continue;
+            }
         }
         if (todo[i] == 0) {
             f_cur[i] = 0; f_tgt[i] = 0;
             ramp_acc[i] = 0;
             continue;
         }
-        if (!enabled) { f_tgt[i] = 0; f_cur[i] = 0; continue; }
+        /* 注意：不做软件使能判断。EN 由急停硬件接地，软件门禁只会造成"莫名不动" */
 
         rem = (todo[i] > 0) ? todo[i] : -todo[i];
 
         /* 按剩余距离限速：v <= sqrt(2*a*rem)，速度随剩余距离自然衰减 */
         vt = v_ax[i];
-        q = 2ULL * (uint64_t)accel_hz2 * (uint64_t)rem;
+        q = 2ULL * (uint64_t)accel_ax[i] * (uint64_t)rem;
         if (q < 400000000ULL) {                 /* 小于 20000^2 才需要限 */
             vlim = isqrt32((uint32_t)q);
             if (vlim < vt) vt = vlim;
@@ -462,7 +463,7 @@ static void Tick_1ms(void)
         f_tgt[i] = vt;
 
         /* 带余数的加减速，保证加速度精确 */
-        ramp_acc[i] += accel_hz2;
+        ramp_acc[i] += accel_ax[i];
         {
             uint32_t d = ramp_acc[i] / 1000U;
             ramp_acc[i] -= d * 1000U;
@@ -543,9 +544,9 @@ static void Exec(char *line)
 #if !EN_HARDWIRED
                  GPIO_SetBits(EN_PORT, EN_PIN);
 #endif
-                 enabled = 0;
-                 for (ax = 0; ax < NAXIS; ax++) { f_tgt[ax] = 0; todo[ax] = 0; }
-                 printf("OK EN=0\r\n"); }
+                 enabled = 0;   /* 仅状态标志，不阻断运动 */
+                 for (ax = 0; ax < NAXIS; ax++) { f_tgt[ax] = 0; f_cur[ax] = 0; todo[ax] = 0; }
+                 printf("OK EN=0 (stop, not blocking)\r\n"); }
         return;
 
     case 'V': case 'v':
@@ -568,11 +569,23 @@ static void Exec(char *line)
         return;
 
     case 'A': case 'a':
+        /* A<n> <hz2>：单独设置某轴加速度（A3 = 升降解耦） */
+        if (line[1] >= '1' && line[1] <= '4' &&
+            (line[2] == ' ' || line[2] == '\t' || line[2] == 0)) {
+            ax = line[1] - '1';
+            v  = strtol(line + 2, 0, 10);
+            if (v < 100) v = 100;
+            if (v > 20000) v = 20000;
+            accel_ax[ax] = (uint32_t)v;
+            printf("OK A%d=%ld\r\n", ax + 1, v);
+            return;
+        }
         v = strtol(line + 1, 0, 10);
         if (v < 100) v = 100;
         if (v > 20000) v = 20000;
         accel_hz2 = (uint32_t)v;
-        printf("OK A=%ld\r\n", v);
+        for (ax = 0; ax < NAXIS; ax++) accel_ax[ax] = (uint32_t)v;
+        printf("OK A=%ld (all)\r\n", v);
         return;
 
     /* ============ 舵机（末端执行器）命令 ============ */
@@ -692,45 +705,30 @@ static void Exec(char *line)
 
         if (v == 0) { printf("ERR steps=0\r\n"); return; }
         ax -= 1;
-        /* 若该轴正在运动：先撤销剩余量再重新定位，避免高速换向丢步 */
+        /* 硬限位检查：目标 = 当前位置 + 未走完剩余量 + 本次增量
+           （排队累加时也不会越界） */
+        {
+            long hi = 0, lo = 0;
+            if (ax == 0) { hi = LIM_J1_STEPS;  lo = -LIM_J1_STEPS; }
+            if (ax == 1) { hi = LIM_J2_STEPS;  lo = -LIM_J2_STEPS; }
+            if (ax == 2) { hi = LIM_Z_MAX;     lo = LIM_Z_MIN; }
+            if (ax == 3) { hi = LIM_J4_STEPS;  lo = -LIM_J4_STEPS; }
+            {
+                long np = (long)pos[ax] + (long)todo[ax] + v;
+                if (np > hi || np < lo) {
+                    printf("ERR J%d limit %ld..%ld (now %ld, todo %ld)\r\n",
+                           ax + 1, lo, hi, (long)pos[ax], (long)todo[ax]);
+                    return;
+                }
+            }
+        }
+        /* 连续点按 = 累加排队：同向等效连续运动，反向则依次走完 */
         if (todo[ax] != 0) {
             __disable_irq();
-            todo[ax] = 0; f_tgt[ax] = 0; f_cur[ax] = 0;
+            todo[ax] += v;
             __enable_irq();
-            pos[ax] = pos[ax];      /* 保持当前计数作为新起点 */
-        }
-        /* 硬限位检查（相对零点） */
-        if (ax == 0) {
-            long np = (long)pos[0] + v;
-            if (np > LIM_J1_STEPS || np < -LIM_J1_STEPS) {
-                printf("ERR J1 limit +/-%ld steps (now %ld)\r\n",
-                       (long)LIM_J1_STEPS, (long)pos[0]);
-                return;
-            }
-        }
-        if (ax == 1) {
-            long np = (long)pos[1] + v;
-            if (np > LIM_J2_STEPS || np < -LIM_J2_STEPS) {
-                printf("ERR J2 limit +/-%ld steps (now %ld)\r\n",
-                       (long)LIM_J2_STEPS, (long)pos[1]);
-                return;
-            }
-        }
-        if (ax == 2) {
-            long np = (long)pos[2] + v;
-            if (np > LIM_Z_MAX || np < LIM_Z_MIN) {
-                printf("ERR Z limit %ld..%ld steps (now %ld)\r\n",
-                       (long)LIM_Z_MIN, (long)LIM_Z_MAX, (long)pos[2]);
-                return;
-            }
-        }
-        if (ax == 3) {
-            long np = (long)pos[3] + v;
-            if (np > LIM_J4_STEPS || np < -LIM_J4_STEPS) {
-                printf("ERR J4 limit +/-%ld steps (now %ld)\r\n",
-                       (long)LIM_J4_STEPS, (long)pos[3]);
-                return;
-            }
+            printf("OK M%d queued %ld\r\n", ax + 1, (long)todo[ax]);
+            return;
         }
         {
             uint8_t hi = (v > 0) ? 1 : 0;

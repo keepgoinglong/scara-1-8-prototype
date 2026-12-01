@@ -446,35 +446,48 @@ $bZgo.Add_Click({ ZMoveTo ([double]$tbZtgt.Text) })
 $bZup.Add_Click({ ZMoveTo 0 })
 $bZm01.Add_Click({ ZMoveTo ([math]::Max(0, [double]$script:cur.z - 0.1)) })
 $bZp01.Add_Click({ ZMoveTo ([math]::Min($Z_MAX, [double]$script:cur.z + 0.1)) })# ---------------- 运动学 ----------------
-function GetR([double]$t2, [double]$t3) {
-    [double]$rr = [double]$L1 * [math]::Cos((D2R $t2)) + [double]$L2 * [math]::Cos((D2R ($t2 + $t3)))
-    return $rr
+function GetR([double]$t1, [double]$t2) {
+    [double]$ax = $L1*[math]::Cos((D2R $t1)) + $L2*[math]::Cos((D2R ($t1+$t2)))
+    [double]$ay = $L1*[math]::Sin((D2R $t1)) + $L2*[math]::Sin((D2R ($t1+$t2)))
+    return [math]::Sqrt($ax*$ax + $ay*$ay)
 }
 function FK([double]$t1, [double]$t2, [double]$t3) {
-    [double]$rr = GetR $t2 $t3
-    [double]$xx = $rr * [math]::Cos((D2R $t1))
-    [double]$yy = $rr * [math]::Sin((D2R $t1))
+    # 运动链：θ1=底座(带第一臂)  θ2=第二臂相对第一臂  θ3=腕部朝向(不影响末端位置)
+    [double]$a1 = (D2R $t1)
+    [double]$a2 = (D2R ($t1 + $t2))
+    [double]$xx = $L1*[math]::Cos($a1) + $L2*[math]::Cos($a2)
+    [double]$yy = $L1*[math]::Sin($a1) + $L2*[math]::Sin($a2)
+    [double]$rr = [math]::Sqrt($xx*$xx + $yy*$yy)
     return @([double]$xx, [double]$yy, [double]$rr)
 }
-function IK2R([double]$r) {
-    # 返回 @(θ2, θ3)，不可达返回 $null；优先弯肘解
-    $c3 = ($r*$r - $L1*$L1 - $L2*$L2) / (2*$L1*$L2)
-    if ($c3 -gt 1.0 -or $c3 -lt -1.0) { return $null }
-    $t3a = -[math]::Acos($c3) * 180.0 / [math]::PI
-    $t3b =  [math]::Acos($c3) * 180.0 / [math]::PI
-    $best = $null; $bd = 1e9
-    foreach ($t3 in @($t3a, $t3b)) {
-        if ([math]::Abs($t3) -gt $LIM_TH3) { continue }
-        $t2 = (R2D ([math]::Atan2(0.0, $r))) - (R2D ([math]::Atan2($L2*[math]::Sin((D2R $t3)), $L1 + $L2*[math]::Cos((D2R $t3)))))
-        # 用 r>=0 的几何：θ2 = -atan2(L2 sinθ3, L1 + L2 cosθ3) （此时臂沿 +x）
-        $t2 = -(R2D ([math]::Atan2($L2*[math]::Sin((D2R $t3)), $L1 + $L2*[math]::Cos((D2R $t3)))))
-        if ([math]::Abs($t2) -gt $LIM_TH2) { continue }
-        $d = [math]::Abs($t2 - $script:cur.th2) + [math]::Abs($t3 - $script:cur.th3)
-        if ($d -lt $bd) { $bd = $d; $best = @($t2, $t3) }
-    }
-    return $best
+function FKElbow([double]$t1, [double]$t2) {
+    return @([double]($L1*[math]::Cos((D2R $t1))), [double]($L1*[math]::Sin((D2R $t1))))
 }
-
+function FKWrist([double]$t1, [double]$t2, [double]$t3) {
+    return [double]($t1 + $t2 + $t3)
+}function IK2R([double]$r) {
+    # 由末端半径 r 解第二臂相对角 θ2（度）；不可达返回 $null
+    $c2 = ($r*$r - $L1*$L1 - $L2*$L2) / (2.0*$L1*$L2)
+    if ($c2 -gt 1.0 -or $c2 -lt -1.0) { return $null }
+    $a = R2D ([math]::Acos($c2))
+    $best = $null; $bd = 1e9
+    foreach ($t2 in @($a, (-$a))) {
+        if ([math]::Abs($t2) -gt $LIM_TH2) { continue }
+        $d = [math]::Abs($t2 - $script:cur.th2)
+        if ($d -lt $bd) { $bd = $d; $best = $t2 }
+    }
+    if ($null -eq $best) { $best = $a }
+    return [double]$best
+}
+function IKCart([double]$x, [double]$y) {
+    $r = [math]::Sqrt($x*$x + $y*$y)
+    $t2 = IK2R $r
+    if ($null -eq $t2) { return $null }
+    $s2 = [math]::Sin((D2R $t2)); $c2 = [math]::Cos((D2R $t2))
+    $phi = R2D ([math]::Atan2($L2*$s2, $L1 + $L2*$c2))
+    $t1 = (R2D ([math]::Atan2($y, $x))) - $phi
+    return @([double]$t1, [double]$t2)
+}
 # ---------------- 运动 ----------------
 function MoveJoint([double]$t1, [double]$t2, [double]$t3, [double]$z) {
     $t1 = Clamp $t1 (-$LIM_TH1) $LIM_TH1
@@ -529,10 +542,14 @@ function MoveJoint([double]$t1, [double]$t2, [double]$t3, [double]$z) {
 
 function MoveCart([double]$x, [double]$y, [double]$z) {
     $r = [math]::Sqrt($x*$x + $y*$y)
-    $t1 = R2D ([math]::Atan2($y, $x))
-    $sol = IK2R $r
+    $sol = IKCart $x $y
     if ($null -eq $sol) { Log ("ERR 目标不可达 r={0:N1}（工作半径 50~250）" -f $r); return }
-    MoveJoint $t1 $sol[0] $sol[1] $z
+    $t1 = [double]$sol[0]; $t2 = [double]$sol[1]
+    # 保持腕部绝对朝向不变：θ3 = 原绝对角 − (θ1+θ2)
+    $absTool = $script:cur.th1 + $script:cur.th2 + $script:cur.th3
+    $t3 = $absTool - ($t1 + $t2)
+    $t3 = Clamp $t3 (-$LIM_TH3) $LIM_TH3
+    MoveJoint $t1 $t2 $t3 $z
 }
 
 # ---------------- 事件 ----------------
@@ -564,56 +581,13 @@ $btnGo.Add_Click({ MoveCart ([double]$tbX.Text) ([double]$tbY.Text) ([double]$tb
 $btnGoJ.Add_Click({ MoveJoint ([double]$tbA1.Text) ([double]$tbA2.Text) ([double]$tbA3.Text) ([double]$tbA4.Text) })
 $btnC2J.Add_Click({
     $x=[double]$tbX.Text; $y=[double]$tbY.Text; $r=[math]::Sqrt($x*$x+$y*$y)
-    $tbA1.Text="{0:N2}" -f (R2D ([math]::Atan2($y,$x)))
-    $sol = IK2R $r
-    if($null -ne $sol){ $tbA2.Text="{0:N2}" -f $sol[0]; $tbA3.Text="{0:N2}" -f $sol[1]; $tbA4.Text=$tbZ.Text
-        Log ("直角({0},{1}) -> θ1={2} θ2={3} θ3={4}" -f $x,$y,$tbA1.Text,$tbA2.Text,$tbA3.Text) }
-    else { Log ("不可达 r={0:N1}" -f $r) } })
-
-$step={ @(0.5,1,2,5,10)[$cbStep.SelectedIndex] }
-$bT1p.Add_Click({$s=& $step; MoveJoint ($script:cur.th1+$s) $script:cur.th2 $script:cur.th3 $script:cur.z})
-$bT1m.Add_Click({$s=& $step; MoveJoint ($script:cur.th1-$s) $script:cur.th2 $script:cur.th3 $script:cur.z})
-$bT2p.Add_Click({$s=& $step; MoveJoint $script:cur.th1 ($script:cur.th2+$s) $script:cur.th3 $script:cur.z})
-$bT2m.Add_Click({$s=& $step; MoveJoint $script:cur.th1 ($script:cur.th2-$s) $script:cur.th3 $script:cur.z})
-$bT3p.Add_Click({$s=& $step; MoveJoint $script:cur.th1 $script:cur.th2 ($script:cur.th3+$s) $script:cur.z})
-$bT3m.Add_Click({$s=& $step; MoveJoint $script:cur.th1 $script:cur.th2 ($script:cur.th3-$s) $script:cur.z})
-$bZp.Add_Click({ $s=& $step; MoveJoint $script:cur.th1 $script:cur.th2 $script:cur.th3 ([math]::Min($Z_MAX,$script:cur.z+$s))})
-$bZm.Add_Click({ $s=& $step; MoveJoint $script:cur.th1 $script:cur.th2 $script:cur.th3 ([math]::Max($Z_MIN,$script:cur.z-$s))})
-$bHome.Add_Click({ MoveJoint 0 0 0 $script:cur.z; Log "θ1/θ2/θ3 回零" })
-$bNow.Add_Click({
-    $tbA1.Text="{0:N2}" -f $script:cur.th1; $tbA2.Text="{0:N2}" -f $script:cur.th2
-    $tbA3.Text="{0:N2}" -f $script:cur.th3; $tbA4.Text="{0:N1}" -f $script:cur.z
-    $p=FK $script:cur.th1 $script:cur.th2 $script:cur.th3
-    $tbX.Text="{0:N1}" -f $p[0]; $tbY.Text="{0:N1}" -f $p[1]; $tbZ.Text="{0:N1}" -f $script:cur.z
-    Log "已填入当前位姿" })
-
-# ---- 轨迹数据结构：每点为 @{x;y;z;g}（g = '' | 'GO' | 'GC' | 'GH'）----
-function P2S($p){
-    $tag = switch($p.g){ 'GO'{"抓"} 'GC'{"放"} 'GH'{"中"} default{"  "} }
-    return ("{0,7:N1} {1,7:N1} {2,6:N1}  {3}" -f $p.x, $p.y, $p.z, $tag)
-}
-function Refresh-List {
-    $lstP.BeginUpdate()
-    $lstP.Items.Clear()
-    for($i=0;$i -lt $script:prog.Count;$i++){
-        [void]$lstP.Items.Add(("{0,2}. " -f ($i+1)) + (P2S $script:prog[$i]))
-    }
-    $lstP.EndUpdate()
-    $script:lastPose=''
-    try { Draw3D $script:cur.th1 $script:cur.th2 $script:cur.th3 $script:cur.z } catch { }
-}
-function AddPoint([double]$x,[double]$y,[double]$z,[string]$g){
-    [void]$script:prog.Add([pscustomobject]@{ x=$x; y=$y; z=$z; g=$g })
-    Refresh-List
-}
-
-# 示教：记录当前位姿（可选同时记录夹爪动作）
-$bTeach.Add_Click({
-    $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
-    $g = switch($cbGrip.SelectedIndex){ 1{'GO'} 2{'GC'} 3{'GH'} default{''} }
-    AddPoint $p[0] $p[1] $script:cur.z $g
-    Log ("示教点 {0}: X={1:N1} Y={2:N1} Z={3:N1} {4}" -f $script:prog.Count,$p[0],$p[1],$script:cur.z,$g)
-})
+    $sol = IKCart $x $y
+    if($null -ne $sol){
+        $tbA1.Text="{0:N2}" -f $sol[0]; $tbA2.Text="{0:N2}" -f $sol[1]
+        $tbA3.Text="{0:N2}" -f (Clamp ((($script:cur.th1+$script:cur.th2+$script:cur.th3) - ($sol[0]+$sol[1]))) (-$LIM_TH3) $LIM_TH3)
+        $tbA4.Text=$tbZ.Text
+        Log ("反解: θ1={0:N2} θ2={1:N2} θ3={2:N2}" -f $tbA1.Text,$tbA2.Text,$tbA3.Text)
+    } else { Log ("不可达 r={0:N1}" -f $r) } })
 $bDel.Add_Click({ if($lstP.SelectedIndex -ge 0){ $i=$lstP.SelectedIndex; $script:prog.RemoveAt($i); Refresh-List } })
 $bClr.Add_Click({ $script:prog.Clear(); Refresh-List; Log "轨迹已清空" })
 $bUp.Add_Click({
@@ -865,17 +839,32 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $top = & $proj 0 0 $z
     $g.DrawLine($penCol, $base0[0],$base0[1], $top[0],$top[1])
 
-    # ---- 连杆 ----
-    $r  = $script:L1*[math]::Cos((D2R $t2)) + $script:L2*[math]::Cos((D2R ($t2+$t3)))
-    $r1 = $script:L1*[math]::Cos((D2R $t2))
-    $tipx = $r*[math]::Cos((D2R $t1)); $tipy = $r*[math]::Sin((D2R $t1))
-    $elbx = $r1*[math]::Cos((D2R $t1)); $elby = $r1*[math]::Sin((D2R $t1))
+    # ---- 连杆（完整 2R：肘部与末端各自计算，不再共线）----
+    $fk = FK $t1 $t2 $t3
+    $tipx = [double]$fk[0]; $tipy = [double]$fk[1]; $r = [double]$fk[2]
+    $ek = FKElbow $t1 $t2
+    $elbx = [double]$ek[0]; $elby = [double]$ek[1]
     $e  = & $proj $elbx $elby $z
     $tp = & $proj $tipx $tipy $z
     $g.DrawLine($penArm1, $top[0],$top[1], $e[0],$e[1])
     $g.DrawLine($penArm2, $e[0],$e[1], $tp[0],$tp[1])
     $g.FillEllipse($brW, $e[0]-4, $e[1]-4, 8, 8)
     $g.FillEllipse($brY, $tp[0]-5, $tp[1]-5, 10, 10)
+
+    # ---- 腕部 / 末端执行器朝向（θ1+θ2+θ3）----
+    $wa = (D2R (FKWrist $t1 $t2 $t3))
+    $glen = 40.0
+    $gx = $tipx + $glen*[math]::Cos($wa)
+    $gy = $tipy + $glen*[math]::Sin($wa)
+    $gp = & $proj $gx $gy $z
+    $penWr = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(200,110,200)),5
+    $g.DrawLine($penWr, $tp[0],$tp[1], $gp[0],$gp[1])
+    # 夹爪两指
+    $f1 = (D2R ((FKWrist $t1 $t2 $t3) + 30)); $f2 = (D2R ((FKWrist $t1 $t2 $t3) - 30))
+    $p1 = & $proj ($gx + 14*[math]::Cos($f1)) ($gy + 14*[math]::Sin($f1)) $z
+    $p2 = & $proj ($gx + 14*[math]::Cos($f2)) ($gy + 14*[math]::Sin($f2)) $z
+    $g.DrawLine($penWr, $gp[0],$gp[1], $p1[0],$p1[1])
+    $g.DrawLine($penWr, $gp[0],$gp[1], $p2[0],$p2[1])
 
     # ---- 轨迹预览 ----
     try {

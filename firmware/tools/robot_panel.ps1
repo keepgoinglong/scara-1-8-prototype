@@ -259,18 +259,18 @@ $f.Controls.Add($boxG)
 $box3d=New-Object System.Windows.Forms.GroupBox
 $box3d.Text="3D 数字孪生（拖动旋转 / 滚轮缩放）"
 $box3d.Location=New-Object System.Drawing.Point -ArgumentList 958,60
-$box3d.Size=New-Object System.Drawing.Size -ArgumentList 584,534
+$box3d.Size=New-Object System.Drawing.Size -ArgumentList 584,494
 $box3d.ForeColor=[System.Drawing.Color]::LightGray
 $pb3d=New-Object System.Windows.Forms.PictureBox
 $pb3d.Location=New-Object System.Drawing.Point -ArgumentList 8,20
-$pb3d.Size=New-Object System.Drawing.Size -ArgumentList 568,504
+$pb3d.Size=New-Object System.Drawing.Size -ArgumentList 568,464
 $pb3d.BackColor=[System.Drawing.Color]::FromArgb(15,16,19)
 $box3d.Controls.Add($pb3d)
 $f.Controls.Add($box3d)
 # ===== Z 调速（实时，含全部换算参数）=====
 $boxZS=New-Object System.Windows.Forms.GroupBox
 $boxZS.Text="Z 调速（实时生效，用于找机械极限）"
-$boxZS.Location=New-Object System.Drawing.Point -ArgumentList 958,600
+$boxZS.Location=New-Object System.Drawing.Point -ArgumentList 958,558
 $boxZS.Size=New-Object System.Drawing.Size -ArgumentList 584,92
 $boxZS.ForeColor=[System.Drawing.Color]::LightGray
 
@@ -293,7 +293,7 @@ $f.Controls.Add($boxZS)
 # ===== 关节角度输入 =====
 $boxJ=New-Object System.Windows.Forms.GroupBox
 $boxJ.Text="关节角度输入（°，单轴独立运动）"
-$boxJ.Location=New-Object System.Drawing.Point -ArgumentList 958,700
+$boxJ.Location=New-Object System.Drawing.Point -ArgumentList 958,654
 $boxJ.Size=New-Object System.Drawing.Size -ArgumentList 584,150
 $boxJ.ForeColor=[System.Drawing.Color]::LightGray
 
@@ -321,6 +321,28 @@ $boxJ.Controls.Add($chkZFast)
 
 $boxJ.Controls.Add((LB "限位 ±120°｜Z 全速时升降不等臂，各自按上限运行" 12 106 540 20 7.5 ([System.Drawing.Color]::Gray)))
 $f.Controls.Add($boxJ)
+# ===== 点采样（边动边记，自动去重）=====
+$boxSmp=New-Object System.Windows.Forms.GroupBox
+$boxSmp.Text="点采样（边动边记，自动生成有序路径）"
+$boxSmp.Location=New-Object System.Drawing.Point -ArgumentList 958,810
+$boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,96
+$boxSmp.ForeColor=[System.Drawing.Color]::LightGray
+
+$bSmpOn =MK "● 开始采样" 10 20 108 30 ([System.Drawing.Color]::FromArgb(150,60,60)) 9
+$bSmpOff=MK "■ 停止" 122 20 74 30 $gray 9
+$bSmpClr=MK "清除采样点" 200 20 100 30 $gray 8.5
+$boxSmp.Controls.AddRange(@($bSmpOn,$bSmpOff,$bSmpClr))
+
+$boxSmp.Controls.Add((LB "间隔" 312 26 32 20))
+$tbSmpMs=TB 346 22 46 "100"; $boxSmp.Controls.Add($tbSmpMs)
+$boxSmp.Controls.Add((LB "ms" 394 26 30 20))
+$boxSmp.Controls.Add((LB "间距" 424 26 32 20))
+$tbSmpMm=TB 458 22 46 "2.0"; $boxSmp.Controls.Add($tbSmpMm)
+$boxSmp.Controls.Add((LB "mm" 506 26 32 20))
+
+$lblSmp=LB "已采样 0 点（未开始）" 10 58 420 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
+$boxSmp.Controls.Add($lblSmp)
+$f.Controls.Add($boxSmp)
 $txtLog=New-Object System.Windows.Forms.TextBox
 $txtLog.Location=New-Object System.Drawing.Point -ArgumentList 14,602
 $txtLog.Size=New-Object System.Drawing.Size -ArgumentList 470,290
@@ -667,6 +689,48 @@ $bRun.Add_Click({
 })
 $bStop2.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 轨迹停止 ***" })
 
+# ---- 点采样 ----
+$script:smpOn = $false
+$script:smpTimer = New-Object System.Windows.Forms.Timer
+$script:smpTimer.Interval = 100
+$script:smpTimer.Add_Tick({
+    if(-not $script:smpOn){ return }
+    if(-not ($script:sp -and $script:sp.IsOpen)){ $lblSmp.Text="未连接串口，采样暂停"; return }
+    try {
+        $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
+        $x = [double]$p[0]; $y = [double]$p[1]; $z = [double]$script:cur.z
+        $thr = [double]$tbSmpMm.Text
+        if($script:prog.Count -gt 0){
+            $last = $script:prog[$script:prog.Count-1]
+            $d = [math]::Sqrt([math]::Pow($x-$last.x,2) + [math]::Pow($y-$last.y,2) + [math]::Pow($z-$last.z,2))
+            if($d -lt $thr){ return }
+        }
+        AddPoint $x $y $z ''
+        $lblSmp.Text = ("已采样 {0} 点（采样中…）" -f $script:prog.Count)
+    } catch { }
+})
+$bSmpOn.Add_Click({
+    if(-not ($script:sp -and $script:sp.IsOpen)){ Log "请先连接串口"; return }
+    $ms = [int]$tbSmpMs.Text
+    if($ms -lt 30){ $ms = 30 }; if($ms -gt 2000){ $ms = 2000 }
+    $script:smpTimer.Interval = $ms
+    $script:smpOn = $true
+    $script:smpTimer.Start()
+    $bSmpOn.BackColor = [System.Drawing.Color]::FromArgb(220,80,80)
+    Log ("● 开始采样：间隔 {0} ms，最小间距 {1} mm" -f $ms, $tbSmpMm.Text)
+})
+$bSmpOff.Add_Click({
+    $script:smpOn = $false
+    $script:smpTimer.Stop()
+    $bSmpOn.BackColor = [System.Drawing.Color]::FromArgb(150,60,60)
+    $lblSmp.Text = ("已采样 {0} 点（已停止）" -f $script:prog.Count)
+    Log ("■ 采样结束，共 {0} 点；可点『运行路径』回放" -f $script:prog.Count)
+})
+$bSmpClr.Add_Click({
+    $script:prog.Clear(); Refresh-List
+    $lblSmp.Text = "已采样 0 点（已清除）"
+    Log "采样点已清除"
+})
 # 存盘 / 读盘
 $bSave.Add_Click({
     $dlg=New-Object System.Windows.Forms.SaveFileDialog

@@ -482,12 +482,12 @@ function FK([double]$t1, [double]$t2, [double]$t3) {
     [double]$a1 = (D2R $t1)
     [double]$a2 = (D2R ($t1 + $t2))
     [double]$xx = $L1*[math]::Cos($a1) + $L2*[math]::Cos($a2)
-    [double]$yy = $L1*[math]::Sin($a1) + $L2*[math]::Sin($a2)
+    [double]$yy = -($L1*[math]::Sin($a1) + $L2*[math]::Sin($a2))   # 俯视顺时针为正
     [double]$rr = [math]::Sqrt($xx*$xx + $yy*$yy)
     return @([double]$xx, [double]$yy, [double]$rr)
 }
 function FKElbow([double]$t1, [double]$t2) {
-    return @([double]($L1*[math]::Cos((D2R $t1))), [double]($L1*[math]::Sin((D2R $t1))))
+    return @([double]($L1*[math]::Cos((D2R $t1))), [double](-($L1*[math]::Sin((D2R $t1)))))
 }
 function FKWrist([double]$t1, [double]$t2, [double]$t3) {
     return [double]($t1 + $t2 + $t3)
@@ -511,7 +511,7 @@ function IKCart([double]$x, [double]$y) {
     if ($null -eq $t2) { return $null }
     $s2 = [math]::Sin((D2R $t2)); $c2 = [math]::Cos((D2R $t2))
     $phi = R2D ([math]::Atan2($L2*$s2, $L1 + $L2*$c2))
-    $t1 = (R2D ([math]::Atan2($y, $x))) - $phi
+    $t1 = (R2D ([math]::Atan2(-$y, $x))) - $phi
     return @([double]$t1, [double]$t2)
 }
 # ---------------- 运动 ----------------
@@ -991,7 +991,7 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $g.DrawLine($penAxY, $o[0],$o[1], $yy[0],$yy[1])
     $g.DrawString("+X", $fntT, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(220,120,120))), $xx[0]+3, $xx[1]-7)
     $g.DrawString("+Y", $fntT, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,210,150))), $yy[0]+3, $yy[1]-7)
-    $g.DrawString("θ1=0 → +X ｜ +Y 在左 ｜ r 50~250", $fnt,
+    $g.DrawString("θ1=0 → +X ｜ 俯视顺时针为正（+θ 向 -Y）｜ r 50~250", $fnt,
                   (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,130,145))), 10, 116)
 
     # ---- 基座 ----
@@ -1018,14 +1018,14 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $wa = (D2R (FKWrist $t1 $t2 $t3))
     $glen = 40.0
     $gx = $tipx + $glen*[math]::Cos($wa)
-    $gy = $tipy + $glen*[math]::Sin($wa)
+    $gy = $tipy - $glen*[math]::Sin($wa)
     $gp = & $proj $gx $gy $z
     $penWr = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(200,110,200)),5
     $g.DrawLine($penWr, $tp[0],$tp[1], $gp[0],$gp[1])
     # 夹爪两指
     $f1 = (D2R ((FKWrist $t1 $t2 $t3) + 30)); $f2 = (D2R ((FKWrist $t1 $t2 $t3) - 30))
-    $p1 = & $proj ($gx + 14*[math]::Cos($f1)) ($gy + 14*[math]::Sin($f1)) $z
-    $p2 = & $proj ($gx + 14*[math]::Cos($f2)) ($gy + 14*[math]::Sin($f2)) $z
+    $p1 = & $proj ($gx + 14*[math]::Cos($f1)) ($gy - 14*[math]::Sin($f1)) $z
+    $p2 = & $proj ($gx + 14*[math]::Cos($f2)) ($gy - 14*[math]::Sin($f2)) $z
     $g.DrawLine($penWr, $gp[0],$gp[1], $p1[0],$p1[1])
     $g.DrawLine($penWr, $gp[0],$gp[1], $p2[0],$p2[1])
 

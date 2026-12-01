@@ -15,7 +15,7 @@ $Z_MIN = 0.0; $Z_MAX = 170.0
 
 $script:cur = @{ th1=0.0; th2=0.0; th3=0.0; z=0.0 }
 $script:sp = $null
-$script:vmax = 500; $script:amax = 1500
+$script:vmax = 500; $script:amax = 8000
 $script:run = $false
 # ---- 每轴速度上限（物理量），再乘以速度百分比 ----
 $script:V_TH1 = 30.0     # 底座 °/s = 400 步/s
@@ -1011,14 +1011,16 @@ $btnRefresh=MK "刷新" 340 8 48 30 $gray 9; $f.Controls.Add($btnRefresh)
 $btnRefresh.Add_Click({
     $cbPort.Items.Clear()
     $plist=@(Ports)
-    foreach($d in $plist){ [void]$cbPort.Items.Add(("{0} · {1}" -f $d.Port,$d.Desc)) }
+    $script:portDesc=@{}
+    foreach($d in $plist){ [void]$cbPort.Items.Add($d.Port); $script:portDesc[$d.Port]=$d.Desc }
     if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
     Log ("检测到 {0} 个串口: {1}" -f $plist.Count, (($plist | ForEach-Object { $_.Port }) -join ', '))
 })
 $plist=@(Ports)
-foreach($d in $plist){ [void]$cbPort.Items.Add(("{0} · {1}" -f $d.Port,$d.Desc)) }
+$script:portDesc=@{}
+foreach($d in $plist){ [void]$cbPort.Items.Add($d.Port); $script:portDesc[$d.Port]=$d.Desc }
 if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
-Log ("检测到的串口: " + $(if($plist.Count -gt 0){$plist -join ", "}else{"无"}))
+Log ("检测到的串口: " + $(if($plist.Count -gt 0){ (($plist | ForEach-Object { $_.Port }) -join ", ") }else{"无"}))
 Log "四轴面板｜J1 θ2 1.111步/°(±120°)｜J2 θ1 13.33步/°(±120°)｜J3 z 3200步/mm(0~170)｜J4 θ3 1.111步/°(±120°)"
 Log "先『连接』→ 点动或输入目标（EN 由硬件急停控制，无需软件使能）"
 [void]$f.ShowDialog()

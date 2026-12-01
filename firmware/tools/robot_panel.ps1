@@ -37,9 +37,21 @@ function D2R($d) { return $d * [math]::PI / 180.0 }
 function R2D($r) { return $r * 180.0 / [math]::PI }
 function Clamp($v, $lo, $hi) { if ($v -lt $lo) { return $lo } elseif ($v -gt $hi) { return $hi } else { return $v } }
 
+$script:notConnWarn = 0
 function Send-Cmd([string]$cmd) {
-    if (-not ($script:sp -and $script:sp.IsOpen)) { return }
-    try { $script:sp.Write("$cmd`r`n"); Log "> $cmd" } catch { }
+    if (-not ($script:sp -and $script:sp.IsOpen)) {
+        if ($script:notConnWarn -lt 3) {
+            $script:notConnWarn++
+            Log "⚠ 未连接串口，指令未发送（请点『连接』）"
+        }
+        return
+    }
+    try { $script:sp.Write("$cmd`r`n"); Log "> $cmd" }
+    catch {
+        Log ("⚠ 发送失败: " + $_.Exception.Message)
+        try { $script:sp.Close() } catch { }
+        $btnConn.Text="连接"; $lblConn.Text="已断开"
+    }
 }
 function Log([string]$s) {
     $txtLog.AppendText(("{0}  {1}`r`n" -f (Get-Date -Format 'HH:mm:ss'), $s))
@@ -47,14 +59,25 @@ function Log([string]$s) {
     $txtLog.ScrollToCaret()
 }
 function Ports {
-    $l = @()
-    $devs = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
-            Where-Object { $_.DeviceID -match 'VID_1A86&PID_7523' }
-    foreach ($d in $devs) { if ($d.Name -match '(COM\d+)') { $l += $Matches[1] } }
-    if ($l.Count -eq 0) { foreach ($p in [System.IO.Ports.SerialPort]::GetPortNames()) { $l += $p } }
-    return $l
+    # 只返回 CH340（VID_1A86）对应串口；没有则返回全部串口
+    $res = New-Object System.Collections.ArrayList
+    try {
+        $devs = Get-CimInstance Win32_PnPEntity -ErrorAction Stop |
+                Where-Object { $_.DeviceID -match 'VID_1A86' -and $_.Name -match '\(COM\d+\)' }
+        foreach($d in $devs){
+            $mm = [regex]::Match($d.Name,'COM\d+')
+            if($mm.Success){ [void]$res.Add([pscustomobject]@{ Port=$mm.Value; Desc=($d.Name -replace '\(COM\d+\)','').Trim() }) }
+        }
+    } catch { }
+    if($res.Count -eq 0){
+        foreach($p in [System.IO.Ports.SerialPort]::GetPortNames()){ [void]$res.Add([pscustomobject]@{ Port=$p; Desc='串口' }) }
+    }
+    return $res
 }
-function Do-Open($name) {
+function FindPort([string]$name){
+    foreach($d in (Ports)){ if($d.Port -eq $name){ return $d } }
+    return $null
+}function Do-Open($name) {
     if ($script:sp -and $script:sp.IsOpen) { $script:sp.Close(); $script:sp.Dispose(); $script:sp = $null }
     if (-not (([System.IO.Ports.SerialPort]::GetPortNames()) -contains $name)) { $script:errMsg = "端口不存在"; return $false }
     for ($i=1; $i -le 2; $i++) {
@@ -105,12 +128,12 @@ function TB($x,$y,$w,$t){
 $f.Controls.Add((LB "串口" 12 12 40 24))
 $cbPort=New-Object System.Windows.Forms.ComboBox
 $cbPort.Location=New-Object System.Drawing.Point -ArgumentList 54,10
-$cbPort.Size=New-Object System.Drawing.Size -ArgumentList 100,26
+$cbPort.Size=New-Object System.Drawing.Size -ArgumentList 200,26
 $cbPort.DropDownStyle='DropDownList'; $f.Controls.Add($cbPort)
-$btnConn=MK "连接" 162 8 70 30 $blue 10; $f.Controls.Add($btnConn)
+$btnConn=MK "连接" 264 8 70 30 $blue 10; $f.Controls.Add($btnConn)
 
 
-$lblConn=LB "未连接" 250 16 240 24 10 ([System.Drawing.Color]::Gold); $f.Controls.Add($lblConn)
+$lblConn=LB "未连接" 396 16 260 24 10 ([System.Drawing.Color]::Gold); $f.Controls.Add($lblConn)
 $btnStop=MK "急  停  (ESC)" 770 6 160 62 $red 13
 $btnStop.Font=New-Object System.Drawing.Font("Microsoft YaHei",13,[System.Drawing.FontStyle]::Bold)
 $f.Controls.Add($btnStop)
@@ -265,6 +288,10 @@ $pb3d=New-Object System.Windows.Forms.PictureBox
 $pb3d.Location=New-Object System.Drawing.Point -ArgumentList 8,20
 $pb3d.Size=New-Object System.Drawing.Size -ArgumentList 568,464
 $pb3d.BackColor=[System.Drawing.Color]::FromArgb(15,16,19)
+try {
+    $bp = $pb3d.GetType().GetProperty("DoubleBuffered",[System.Reflection.BindingFlags]"Instance,NonPublic")
+    $bp.SetValue($pb3d,$true)
+} catch { }
 $box3d.Controls.Add($pb3d)
 $f.Controls.Add($box3d)
 # ===== Z 调速（实时，含全部换算参数）=====
@@ -558,7 +585,7 @@ $btnConn.Add_Click({
         $script:sp.Close(); $script:sp.Dispose(); $script:sp=$null
         $btnConn.Text="连接"; $lblConn.Text="已断开"; return }
     $p=$cbPort.SelectedItem
-    if(-not $p){ [System.Windows.Forms.MessageBox]::Show("未检测到 CH340 串口"); return }
+    if(-not $p){ [System.Windows.Forms.MessageBox]::Show("未检测到串口，请点『刷新』"); return }
     $btnConn.Text="连接中…"; $btnConn.Enabled=$false; [System.Windows.Forms.Application]::DoEvents()
     if(Do-Open $p){
         $btnConn.Enabled=$true; $btnConn.Text="断开"; $lblConn.Text="已连接 $p"; Log "已连接 $p"
@@ -934,8 +961,9 @@ if(-not $script:mtx.WaitOne(0)){
 }
 
 $timer=New-Object System.Windows.Forms.Timer
-$timer.Interval=100
+$timer.Interval=50
 $script:pending=0
+$script:frameNo=0
 $timer.Add_Tick({
     if(-not ($script:sp -and $script:sp.IsOpen)){ return }
     $buf=''
@@ -952,7 +980,8 @@ $timer.Add_Tick({
                 $script:cur.th1=$t1; $script:cur.th2=$t2; $script:cur.th3=$t3; $script:cur.z=$z
                 # 3D 数字孪生（姿态变化才重绘，避免每帧重建位图）
                 $pose = ("{0:N1}|{1:N1}|{2:N1}|{3:N1}" -f $t1,$t2,$t3,$z)
-                if($pose -ne $script:lastPose){
+                $script:frameNo++
+                if(($pose -ne $script:lastPose) -or (($script:frameNo % 4) -eq 0)){
                     $script:lastPose = $pose
                     try { Draw3D $t1 $t2 $t3 $z } catch { }
                 }
@@ -965,6 +994,7 @@ $timer.Add_Tick({
                     $lblZmm.Text = ("{0:N1} mm" -f $z)
                 } catch { }
                 $script:pending=0
+$script:frameNo=0
             }
             elseif($ln -match 'STAT'){ Log $ln }
         }
@@ -977,8 +1007,16 @@ $f.KeyPreview=$true
 $f.Add_KeyDown({ if($_.KeyCode -eq 'Escape'){ $script:run=$false; Send-Cmd "S"; Log "*** ESC 急停（仅停止，不解锁）***" } })
 $f.Add_FormClosing({ $timer.Stop(); if($script:sp -and $script:sp.IsOpen){ try { $script:sp.Close() } catch { } } })
 
+$btnRefresh=MK "刷新" 340 8 48 30 $gray 9; $f.Controls.Add($btnRefresh)
+$btnRefresh.Add_Click({
+    $cbPort.Items.Clear()
+    $plist=@(Ports)
+    foreach($d in $plist){ [void]$cbPort.Items.Add(("{0} · {1}" -f $d.Port,$d.Desc)) }
+    if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
+    Log ("检测到 {0} 个串口: {1}" -f $plist.Count, (($plist | ForEach-Object { $_.Port }) -join ', '))
+})
 $plist=@(Ports)
-foreach($p in $plist){ [void]$cbPort.Items.Add($p) }
+foreach($d in $plist){ [void]$cbPort.Items.Add(("{0} · {1}" -f $d.Port,$d.Desc)) }
 if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
 Log ("检测到的串口: " + $(if($plist.Count -gt 0){$plist -join ", "}else{"无"}))
 Log "四轴面板｜J1 θ2 1.111步/°(±120°)｜J2 θ1 13.33步/°(±120°)｜J3 z 3200步/mm(0~170)｜J4 θ3 1.111步/°(±120°)"

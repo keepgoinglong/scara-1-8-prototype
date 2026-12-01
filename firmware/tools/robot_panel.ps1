@@ -325,7 +325,7 @@ $f.Controls.Add($boxJ)
 $boxSmp=New-Object System.Windows.Forms.GroupBox
 $boxSmp.Text="点采样（边动边记，自动生成有序路径）"
 $boxSmp.Location=New-Object System.Drawing.Point -ArgumentList 958,810
-$boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,96
+$boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,86
 $boxSmp.ForeColor=[System.Drawing.Color]::LightGray
 
 $bSmpOn =MK "● 开始采样" 10 20 108 30 ([System.Drawing.Color]::FromArgb(150,60,60)) 9
@@ -340,7 +340,14 @@ $boxSmp.Controls.Add((LB "间距" 424 26 32 20))
 $tbSmpMm=TB 458 22 46 "2.0"; $boxSmp.Controls.Add($tbSmpMm)
 $boxSmp.Controls.Add((LB "mm" 506 26 32 20))
 
-$lblSmp=LB "已采样 0 点（未开始）" 10 58 420 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
+$chkStatic=New-Object System.Windows.Forms.CheckBox
+$chkStatic.Text="仅静止时采样"
+$chkStatic.Location=New-Object System.Drawing.Point -ArgumentList 430,56
+$chkStatic.Size=New-Object System.Drawing.Size -ArgumentList 150,22
+$chkStatic.ForeColor=[System.Drawing.Color]::LightGray
+$chkStatic.Checked=$true
+$boxSmp.Controls.Add($chkStatic)
+$lblSmp=LB "已采样 0 点（未开始）" 10 58 410 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
 $boxSmp.Controls.Add($lblSmp)
 $f.Controls.Add($boxSmp)
 $txtLog=New-Object System.Windows.Forms.TextBox
@@ -670,13 +677,18 @@ $bRun.Add_Click({
     foreach($p in $script:prog){
         $idx++
         if(-not $script:run){ Log "用户中止"; break }
-        Log ("[{0}/{1}] → X={2:N1} Y={3:N1} Z={4:N1}" -f $idx,$script:prog.Count,$p.x,$p.y,$p.z)
+        $rr = [math]::Sqrt($p.x*$p.x + $p.y*$p.y)
+        if($rr -lt 48 -or $rr -gt 252){
+            $bad++
+            Log ("[{0}/{1}] 跳过：X={2:N1} Y={3:N1} r={4:N1} 超出可达域 50~250" -f $idx,$script:prog.Count,$p.x,$p.y,$rr)
+            continue
+        }
+        Log ("[{0}/{1}] → X={2:N1} Y={3:N1} Z={4:N1}  r={5:N1}" -f $idx,$script:prog.Count,$p.x,$p.y,$p.z,$rr)
         MoveCart $p.x $p.y $p.z
-        $st = WaitArrive $p.x $p.y $p.z
+        $st = WaitArrive $p.x $p.y $p.z 12000
         if($st -ne 'ok'){
             $bad++
-            Log ("  ⚠ 未到位（{0}）" -f $st)
-            if($st -eq 'stall'){ Log "  位置 1 秒不动但未达标：可能堵转或丢步，已停止"; $script:run=$false; break }
+            Log ("  ⚠ 未到位（{0}），继续下一点" -f $st)
         }
         if($p.g -and $script:run){
             Send-Cmd $p.g
@@ -693,20 +705,30 @@ $bStop2.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 轨迹停止 ***"
 $script:smpOn = $false
 $script:smpTimer = New-Object System.Windows.Forms.Timer
 $script:smpTimer.Interval = 100
+$script:smpKeyPrev = ''
+$script:smpSkip = 0
+$script:smpBad = 0
 $script:smpTimer.Add_Tick({
     if(-not $script:smpOn){ return }
     if(-not ($script:sp -and $script:sp.IsOpen)){ $lblSmp.Text="未连接串口，采样暂停"; return }
     try {
         $p = FK $script:cur.th1 $script:cur.th2 $script:cur.th3
         $x = [double]$p[0]; $y = [double]$p[1]; $z = [double]$script:cur.z
+        $key = "{0:N1}|{1:N1}|{2:N1}" -f $x,$y,$z
+        $moved = ($key -ne $script:smpKeyPrev)
+        $script:smpKeyPrev = $key
+        if($chkStatic.Checked -and $moved){ return }     # 仅在静止时记录
+        $r = [math]::Sqrt($x*$x + $y*$y)
+        if($r -lt 50 -or $r -gt 250){ $script:smpBad++; return }   # 超出可达域
         $thr = [double]$tbSmpMm.Text
         if($script:prog.Count -gt 0){
             $last = $script:prog[$script:prog.Count-1]
             $d = [math]::Sqrt([math]::Pow($x-$last.x,2) + [math]::Pow($y-$last.y,2) + [math]::Pow($z-$last.z,2))
             if($d -lt $thr){ return }
+            if($d -gt 60){ $script:smpSkip++; return }   # 跳变，判定为丢步/串点
         }
         AddPoint $x $y $z ''
-        $lblSmp.Text = ("已采样 {0} 点（采样中…）" -f $script:prog.Count)
+        $lblSmp.Text = ("已采样 {0} 点（滤除越界 {1} / 跳变 {2}）" -f $script:prog.Count,$script:smpBad,$script:smpSkip)
     } catch { }
 })
 $bSmpOn.Add_Click({
@@ -715,6 +737,7 @@ $bSmpOn.Add_Click({
     if($ms -lt 30){ $ms = 30 }; if($ms -gt 2000){ $ms = 2000 }
     $script:smpTimer.Interval = $ms
     $script:smpOn = $true
+    $script:smpBad = 0; $script:smpSkip = 0; $script:smpKeyPrev = ''
     $script:smpTimer.Start()
     $bSmpOn.BackColor = [System.Drawing.Color]::FromArgb(220,80,80)
     Log ("● 开始采样：间隔 {0} ms，最小间距 {1} mm" -f $ms, $tbSmpMm.Text)
@@ -820,6 +843,19 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
         }
         $g.DrawPolygon($pen, [System.Drawing.PointF[]]@(for($k=0;$k -lt $px.Count;$k++){ New-Object System.Drawing.PointF($px[$k],$py[$k]) }))
     }
+
+    # ---- 坐标轴 +X / +Y ----
+    $penAxX = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(170,90,90)),2
+    $penAxY = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(90,170,110)),2
+    $o  = & $proj $z0 $z0 $z0
+    $xx = & $proj 260.0 $z0 $z0
+    $yy = & $proj $z0 260.0 $z0
+    $g.DrawLine($penAxX, $o[0],$o[1], $xx[0],$xx[1])
+    $g.DrawLine($penAxY, $o[0],$o[1], $yy[0],$yy[1])
+    $g.DrawString("+X", $fntT, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(220,120,120))), $xx[0]+3, $xx[1]-7)
+    $g.DrawString("+Y", $fntT, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,210,150))), $yy[0]+3, $yy[1]-7)
+    $g.DrawString("θ1=0 → +X ｜ +Y 在左 ｜ r 50~250", $fnt,
+                  (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(120,130,145))), 10, 116)
 
     # ---- 基座 ----
     $base0 = & $proj 0 0 0

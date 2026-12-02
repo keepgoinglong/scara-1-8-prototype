@@ -58,6 +58,27 @@ function Log([string]$s) {
     $txtLog.SelectionStart = $txtLog.Text.Length
     $txtLog.ScrollToCaret()
 }
+# ---- 背景图 ----
+$script:cfgBg = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "panel_bg.cfg"
+function ApplyBg([string]$path){
+    if(-not (Test-Path $path)){ return $false }
+    try {
+        $img=[System.Drawing.Image]::FromFile($path)
+        # 缩放到 1560x960 再压暗，避免大图卡顿
+        $bmp=New-Object System.Drawing.Bitmap 1560,960
+        $g=[System.Drawing.Graphics]::FromImage($bmp)
+        $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.DrawImage($img,0,0,1560,960)
+        $g.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(214,8,9,11))),0,0,1560,960)
+        $g.Dispose(); $img.Dispose()
+        $f.BackgroundImage=$bmp
+        $f.BackgroundImageLayout=[System.Windows.Forms.ImageLayout]::Stretch
+        foreach($bx in @($boxCur,$boxT,$boxJog,$boxP,$boxZ,$boxG,$box3d,$boxZS,$boxJ,$boxSmp)){
+            if($bx){ $bx.BackColor=[System.Drawing.Color]::Transparent }
+        }
+        return $true
+    } catch { return $false }
+}
 function Ports {
     # 只返回 CH340（VID_1A86）对应串口；没有则返回全部串口
     $res = New-Object System.Collections.ArrayList
@@ -112,6 +133,13 @@ $C_NUM     = [System.Drawing.Color]::FromArgb(40,200,216)   # 数字
 # 兼容旧变量名
 $blue=$C_ACCENT; $green=$C_OK; $gray=$C_PANEL2; $red=$C_DANGER; $brown=$C_WARN
 
+# 关掉个别控件的系统主题，让 BackColor 生效
+if(-not ('UxTheme' -as [type])){
+Add-Type -Namespace W32 -Name UxTheme -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int SetWindowTheme(System.IntPtr hWnd, string subApp, string subId);
+"@
+}
 $FONT_UI  = "Microsoft YaHei UI"      # 中文粗体
 $FONT_NUM = "Bahnschrift"             # 德系工业感数字（Win10+）
 if(-not (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name -contains "Bahnschrift"){
@@ -134,7 +162,7 @@ function MK($t,$x,$y,$w,$h,$c,$fs=9.5){
     $b.Location=New-Object System.Drawing.Point -ArgumentList $x,$y
     $b.Size=New-Object System.Drawing.Size -ArgumentList $w,$h
     $b.FlatStyle=[System.Windows.Forms.FlatStyle]::Flat
-    $b.FlatAppearance.BorderSize=1
+    $b.FlatAppearance.BorderSize=0
     $b.FlatAppearance.BorderColor=[System.Drawing.Color]::FromArgb(
         [math]::Min(255,$c.R+55),[math]::Min(255,$c.G+55),[math]::Min(255,$c.B+55))
     $b.FlatAppearance.MouseOverBackColor=[System.Drawing.Color]::FromArgb(
@@ -177,19 +205,28 @@ function TB($x,$y,$w,$t){
     $tb.Location=New-Object System.Drawing.Point -ArgumentList $x,$y
     $tb.Size=New-Object System.Drawing.Size -ArgumentList $w,26
     $tb.Text=$t
-    $tb.BorderStyle=[System.Windows.Forms.BorderStyle]::FixedSingle
+    $tb.BorderStyle=[System.Windows.Forms.BorderStyle]::None
     $tb.BackColor=$C_PANEL2
     $tb.ForeColor=$C_TEXT
     $tb.Font=New-Object System.Drawing.Font($FONT_NUM,10,[System.Drawing.FontStyle]::Bold)
     return $tb
 }
 
-function SectionStyle($box){
-    # 方舟风分组：近黑底 + 橙红粗体标题 + 竖条前缀
-    $box.BackColor=$C_PANEL
-    $box.ForeColor=$C_ACCENT
-    $box.Font=New-Object System.Drawing.Font($FONT_UI,9,[System.Drawing.FontStyle]::Bold)
-    if($box.Text -notmatch '^▍'){ $box.Text = "▍" + $box.Text }
+function Box($t,$x,$y,$w,$h){
+    # 无边框分组：透明面板 + 悬浮标题
+    $p=New-Object System.Windows.Forms.Panel
+    $p.Location=New-Object System.Drawing.Point -ArgumentList $x,$y
+    $p.Size=New-Object System.Drawing.Size -ArgumentList $w,$h
+    $p.BackColor=$C_PANEL
+    $lb=New-Object System.Windows.Forms.Label
+    $lb.Text=("▍" + $t)
+    $lb.Location=New-Object System.Drawing.Point -ArgumentList 4,1
+    $lb.Size=New-Object System.Drawing.Size -ArgumentList ($w-8),18
+    $lb.Font=New-Object System.Drawing.Font($FONT_UI,9,[System.Drawing.FontStyle]::Bold)
+    $lb.ForeColor=$C_ACCENT
+    $lb.BackColor=[System.Drawing.Color]::Transparent
+    $p.Controls.Add($lb)
+    return $p
 }
 
 # ---- 顶部强调条 ----
@@ -208,6 +245,7 @@ $cbPort=New-Object System.Windows.Forms.ComboBox
 $cbPort.Location=New-Object System.Drawing.Point -ArgumentList 54,10
 $cbPort.Size=New-Object System.Drawing.Size -ArgumentList 200,26
 $cbPort.DropDownStyle='DropDownList'; $f.Controls.Add($cbPort)
+$btnBg=MK "背景" 396 8 48 30 $gray 9; $f.Controls.Add($btnBg)
 $btnConn=MK "连接" 264 8 70 30 $blue 10; $f.Controls.Add($btnConn)
 
 
@@ -217,21 +255,14 @@ $btnStop.Font=New-Object System.Drawing.Font("Microsoft YaHei",13,[System.Drawin
 $f.Controls.Add($btnStop)
 
 # 状态
-$boxCur=New-Object System.Windows.Forms.GroupBox
-$boxCur.Text="当前状态"; $boxCur.Location=New-Object System.Drawing.Point -ArgumentList 12,76
-$boxCur.Size=New-Object System.Drawing.Size -ArgumentList 470,146
-$boxCur.ForeColor=[System.Drawing.Color]::LightGray
+$boxCur=Box "当前状态" 12 76 470 146
 $lblJ=LBN "θ1 0.0°   θ2 0.0°   θ3 0.0°   z 0.0" 14 24 440 30 12 $C_NUM
 $lblC=LBN "X 0.0   Y 0.0   R 0.0   Z 0.0 mm" 14 58 440 24 10 $C_TEXT
 $lblS=LB "就绪" 14 86 440 22 9.5 $C_MUTED
-$boxCur.Controls.AddRange(@($lblJ,$lblC,$lblS)); SectionStyle $boxCur; $f.Controls.Add($boxCur)
+$boxCur.Controls.AddRange(@($lblJ,$lblC,$lblS)); $f.Controls.Add($boxCur)
 
 # 目标
-$boxT=New-Object System.Windows.Forms.GroupBox
-$boxT.Text="目标（直角 x/y/z 或 关节 θ1/θ2/θ3/z）"
-$boxT.Location=New-Object System.Drawing.Point -ArgumentList 494,76
-$boxT.Size=New-Object System.Drawing.Size -ArgumentList 446,146
-$boxT.ForeColor=[System.Drawing.Color]::LightGray
+$boxT=Box "目标（直角 x/y/z 或 关节 θ1/θ2/θ3/z）" 494 76 446 146
 $boxT.Controls.Add((LB "X" 8 26 16 22));  $tbX=TB 26 24 66 "150"; $boxT.Controls.Add($tbX)
 $boxT.Controls.Add((LB "Y" 98 26 16 22)); $tbY=TB 116 24 66 "0";  $boxT.Controls.Add($tbY)
 $boxT.Controls.Add((LB "Z" 188 26 16 22));$tbZ=TB 206 24 66 "60";  $boxT.Controls.Add($tbZ)
@@ -248,14 +279,10 @@ $boxT.Controls.Add((LB "速度%" 8 100 46 22));  $tbV=TB 56 98 44 "100";  $boxT.
 $boxT.Controls.Add((LB "A" 108 100 14 22)); $tbAa=TB 124 98 52 "8000";$boxT.Controls.Add($tbAa)
 $btnSet=MK "应用" 184 96 52 28 $gray 9; $boxT.Controls.Add($btnSet)
 $boxT.Controls.Add((LB "上限: 底座30°/s 大臂31.5°/s 小臂31.5°/s 升降12mm/s" 244 102 210 20 7 ([System.Drawing.Color]::Gray)))
-SectionStyle $boxT; $f.Controls.Add($boxT)
+$f.Controls.Add($boxT)
 
 # 点动
-$boxJog=New-Object System.Windows.Forms.GroupBox
-$boxJog.Text="点动 / 寸动"
-$boxJog.Location=New-Object System.Drawing.Point -ArgumentList 12,230
-$boxJog.Size=New-Object System.Drawing.Size -ArgumentList 470,232
-$boxJog.ForeColor=[System.Drawing.Color]::LightGray
+$boxJog=Box "点动 / 寸动" 12 230 470 232
 $boxJog.Controls.Add((LB "步长" 10 26 40 22))
 $cbStep=New-Object System.Windows.Forms.ComboBox
 $cbStep.Location=New-Object System.Drawing.Point -ArgumentList 50,23
@@ -271,14 +298,10 @@ $bZp =MK "z + 升" 340 20 80 36 $blue 10; $bZm =MK "z − 降" 340 104 80 36 $bl
 $bHome=MK "回零位" 340 148 80 36 $green 9.5
 $bNow =MK "取当前点" 176 164 70 30 $gray 8.5
 $boxJog.Controls.AddRange(@($bT1p,$bT1m,$bT2p,$bT2m,$bT3p,$bT3m,$bZp,$bZm,$bHome,$bNow))
-SectionStyle $boxJog; $f.Controls.Add($boxJog)
+$f.Controls.Add($boxJog)
 
 # 轨迹编程
-$boxP=New-Object System.Windows.Forms.GroupBox
-$boxP.Text="轨迹编程（示教 / 夹爪动作 / 到位握手）"
-$boxP.Location=New-Object System.Drawing.Point -ArgumentList 494,602
-$boxP.Size=New-Object System.Drawing.Size -ArgumentList 446,290
-$boxP.ForeColor=[System.Drawing.Color]::LightGray
+$boxP=Box "轨迹编程（示教 / 夹爪动作 / 到位握手）" 494 602 446 290
 
 $lstP=New-Object System.Windows.Forms.ListBox
 $lstP.Location=New-Object System.Drawing.Point -ArgumentList 10,20
@@ -310,19 +333,17 @@ $cbGrip.Font=New-Object System.Drawing.Font("Microsoft YaHei",8.5)
 $cbGrip.SelectedIndex=0
 
 $boxP.Controls.AddRange(@($bTeach,$bDel,$bClr,$bUp,$bDn,$bRun,$bStop2,$bPrint,$b8,$bSq,$bCir,$bSave,$bLoad,$cbGrip))
-SectionStyle $boxP; $f.Controls.Add($boxP)
+$f.Controls.Add($boxP)
 
 # ===== Z 位置：数字孪生显示 + 目标移动 + 实测对齐 =====
-$boxZ=New-Object System.Windows.Forms.GroupBox
-$boxZ.Text="Z 升降（数字孪生 / 位置 / 实测对齐）"
-$boxZ.Location=New-Object System.Drawing.Point -ArgumentList 12,466
-$boxZ.Size=New-Object System.Drawing.Size -ArgumentList 948,64
-$boxZ.ForeColor=[System.Drawing.Color]::LightGray
+$boxZ=Box "Z 升降（数字孪生 / 位置 / 实测对齐）" 12 466 948 64
 
 $tbSlide=New-Object System.Windows.Forms.TrackBar
 $tbSlide.Location=New-Object System.Drawing.Point -ArgumentList 10,14
 $tbSlide.Size=New-Object System.Drawing.Size -ArgumentList 300,45
 $tbSlide.Minimum=0; $tbSlide.Maximum=1700; $tbSlide.TickFrequency=300
+$tbSlide.BackColor=$C_PANEL
+[void][W32.UxTheme]::SetWindowTheme($tbSlide.Handle,"","")
 $tbSlide.Enabled=$false
 $boxZ.Controls.Add($tbSlide)
 
@@ -339,13 +360,9 @@ $tbZmeas=TB 662 20 58 "0.0"; $boxZ.Controls.Add($tbZmeas)
 $bZcal=MK "对齐" 724 16 56 30 ([System.Drawing.Color]::FromArgb(45,120,150)) 9; $boxZ.Controls.Add($bZcal)
 $bZm01=MK "−0.1" 788 16 50 30 $gray 8.5; $boxZ.Controls.Add($bZm01)
 $bZp01=MK "+0.1" 842 16 50 30 $gray 8.5; $boxZ.Controls.Add($bZp01)
-SectionStyle $boxZ; $f.Controls.Add($boxZ)
+$f.Controls.Add($boxZ)
 # ===== 夹爪（舵机 TIM1_CH1/PA8）=====
-$boxG=New-Object System.Windows.Forms.GroupBox
-$boxG.Text="夹爪（舵机 PA8 / TIM1_CH1）"
-$boxG.Location=New-Object System.Drawing.Point -ArgumentList 12,536
-$boxG.Size=New-Object System.Drawing.Size -ArgumentList 948,58
-$boxG.ForeColor=[System.Drawing.Color]::LightGray
+$boxG=Box "夹爪（舵机 PA8 / TIM1_CH1）" 12 536 948 58
 $bGO=MK "展开 GO" 12 20 96 32 ([System.Drawing.Color]::FromArgb(45,120,150)) 10
 $bGC=MK "收起 GC" 116 20 96 32 ([System.Drawing.Color]::FromArgb(150,90,45)) 10
 $bGH=MK "中位 GH" 220 20 96 32 $gray 10
@@ -355,13 +372,9 @@ $tbSvo=TB 368 22 64 "1650"; $boxG.Controls.Add($tbSvo)
 $bW=MK "发脉宽" 440 20 80 32 $gray 9.5; $boxG.Controls.Add($bW)
 $bSQ=MK "状态 Q" 528 20 80 32 $gray 9.5; $boxG.Controls.Add($bSQ)
 $boxG.Controls.Add((LB "GO/GC/GH 平滑渐变 3µs/10ms；W 为瞬时跳变" 620 26 320 22 8.5 ([System.Drawing.Color]::Gray)))
-SectionStyle $boxG; $f.Controls.Add($boxG)
+$f.Controls.Add($boxG)
 # ===== 3D 数字孪生 =====
-$box3d=New-Object System.Windows.Forms.GroupBox
-$box3d.Text="3D 数字孪生（拖动旋转 / 滚轮缩放）"
-$box3d.Location=New-Object System.Drawing.Point -ArgumentList 958,60
-$box3d.Size=New-Object System.Drawing.Size -ArgumentList 584,494
-$box3d.ForeColor=[System.Drawing.Color]::LightGray
+$box3d=Box "3D 数字孪生（拖动旋转 / 滚轮缩放）" 958 60 584 494
 $pb3d=New-Object System.Windows.Forms.PictureBox
 $pb3d.Location=New-Object System.Drawing.Point -ArgumentList 8,20
 $pb3d.Size=New-Object System.Drawing.Size -ArgumentList 568,464
@@ -371,22 +384,20 @@ try {
     $bp.SetValue($pb3d,$true)
 } catch { }
 $box3d.Controls.Add($pb3d)
-SectionStyle $box3d; $f.Controls.Add($box3d)
+$f.Controls.Add($box3d)
 # ===== Z 调速（实时，含全部换算参数）=====
-$boxZS=New-Object System.Windows.Forms.GroupBox
-$boxZS.Text="Z 调速（实时生效，用于找机械极限）"
-$boxZS.Location=New-Object System.Drawing.Point -ArgumentList 958,558
-$boxZS.Size=New-Object System.Drawing.Size -ArgumentList 584,92
-$boxZS.ForeColor=[System.Drawing.Color]::LightGray
+$boxZS=Box "Z 调速（实时生效，用于找机械极限）" 958 558 584 92
 
 $tbZV=New-Object System.Windows.Forms.TrackBar
 $tbZV.Location=New-Object System.Drawing.Point -ArgumentList 10,16
 $tbZV.Size=New-Object System.Drawing.Size -ArgumentList 300,45
 $tbZV.Minimum=1; $tbZV.Maximum=240; $tbZV.TickFrequency=20
+$tbZV.BackColor=$C_PANEL
+[void][W32.UxTheme]::SetWindowTheme($tbZV.Handle,"","")
 $tbZV.Value=120
 $boxZS.Controls.Add($tbZV)
 
-$lblZV=LBN "12.0 mm/s" 316 12 110 24 12 $C_NUM
+$lblZV=LBN "12.0 mm/s" 320 10 110 24 12 $C_NUM
 $boxZS.Controls.Add($lblZV)
 $lblZP=LB "38400 步/s  360 rpm" 430 10 200 20 8.5 ([System.Drawing.Color]::FromArgb(150,200,150))
 $boxZS.Controls.Add($lblZP)
@@ -394,13 +405,9 @@ $lblZT=LB "6 cm ≈ 5.0 s" 430 28 200 20 8.5 ([System.Drawing.Color]::FromArgb(1
 $boxZS.Controls.Add($lblZT)
 $bZV=MK "应用" 508 52 62 30 $green 9; $boxZS.Controls.Add($bZV)
 $boxZS.Controls.Add((LB "单位 mm/s（0.1~24）｜拖动后松手或点应用" 10 60 480 20 7.5 ([System.Drawing.Color]::Gray)))
-SectionStyle $boxZS; $f.Controls.Add($boxZS)
+$f.Controls.Add($boxZS)
 # ===== 关节角度输入 =====
-$boxJ=New-Object System.Windows.Forms.GroupBox
-$boxJ.Text="关节角度输入（°，单轴独立运动）"
-$boxJ.Location=New-Object System.Drawing.Point -ArgumentList 958,654
-$boxJ.Size=New-Object System.Drawing.Size -ArgumentList 584,150
-$boxJ.ForeColor=[System.Drawing.Color]::LightGray
+$boxJ=Box "关节角度输入（°，单轴独立运动）" 958 654 584 150
 
 $boxJ.Controls.Add((LB "底座 θ1" 12 26 62 22))
 $tbJ1=TB 76 22 64 "0.0"; $boxJ.Controls.Add($tbJ1)
@@ -425,13 +432,9 @@ $chkZFast.Checked=$true
 $boxJ.Controls.Add($chkZFast)
 
 $boxJ.Controls.Add((LB "限位 ±120°｜Z 全速时升降不等臂，各自按上限运行" 12 106 540 20 7.5 ([System.Drawing.Color]::Gray)))
-SectionStyle $boxJ; $f.Controls.Add($boxJ)
+$f.Controls.Add($boxJ)
 # ===== 取点 / 路径生成 =====
-$boxSmp=New-Object System.Windows.Forms.GroupBox
-$boxSmp.Text="取点 / 路径生成（可挂夹爪动作，自动直线插补）"
-$boxSmp.Location=New-Object System.Drawing.Point -ArgumentList 958,810
-$boxSmp.Size=New-Object System.Drawing.Size -ArgumentList 584,96
-$boxSmp.ForeColor=[System.Drawing.Color]::LightGray
+$boxSmp=Box "取点 / 路径生成（可挂夹爪动作，自动直线插补）" 958 810 584 96
 
 $bTake =MK "① 取点" 10 20 90 30 $green 9.5
 $bGen  =MK "② 生成路径" 104 20 104 30 ([System.Drawing.Color]::FromArgb(45,120,150)) 9.5
@@ -453,7 +456,7 @@ $boxSmp.Controls.Add((LB "mm" 476 24 32 20))
 
 $lblSmp=LB "已取 0 点 ｜ 路径 0 点" 10 58 560 22 9 ([System.Drawing.Color]::FromArgb(140,220,140))
 $boxSmp.Controls.Add($lblSmp)
-SectionStyle $boxSmp; $f.Controls.Add($boxSmp)
+$f.Controls.Add($boxSmp)
 $txtLog=New-Object System.Windows.Forms.TextBox
 $txtLog.Location=New-Object System.Drawing.Point -ArgumentList 14,602
 $txtLog.Size=New-Object System.Drawing.Size -ArgumentList 470,290
@@ -679,6 +682,30 @@ $btnConn.Add_Click({
         [System.Windows.Forms.MessageBox]::Show(("无法打开 {0}`r`n{1}" -f $p,$script:errMsg),"连接失败") }
 })
 
+$btnBg.Add_Click({
+    if($f.BackgroundImage){
+        $ans=[System.Windows.Forms.MessageBox]::Show("已设置背景图，是否清除？","背景","YesNo","Question")
+        if($ans -eq 'Yes'){
+            $f.BackgroundImage=$null
+            $f.BackgroundImageLayout=[System.Windows.Forms.ImageLayout]::None
+            foreach($bx in @($boxCur,$boxT,$boxJog,$boxP,$boxZ,$boxG,$box3d,$boxZS,$boxJ,$boxSmp)){
+                if($bx){ $bx.BackColor=$C_PANEL }
+            }
+            if(Test-Path $script:cfgBg){ Remove-Item $script:cfgBg -Force }
+            Log "背景已清除"
+        }
+        return
+    }
+    $dlg=New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title="选择背景图"
+    $dlg.Filter="图片 (*.jpg;*.jpeg;*.png;*.bmp;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.gif"
+    if($dlg.ShowDialog() -eq 'OK'){
+        if(ApplyBg $dlg.FileName){
+            [IO.File]::WriteAllText($script:cfgBg, $dlg.FileName)
+            Log ("背景图: " + [IO.Path]::GetFileName($dlg.FileName))
+        } else { Log "背景图加载失败" }
+    }
+})
 $btnStop.Add_Click({ $script:run=$false; Send-Cmd "S"; Log "*** 急停（软件停止，仅清空运动指令）***" })
 $btnSet.Add_Click({
     $p=[int]$tbV.Text
@@ -1280,4 +1307,5 @@ if($cbPort.Items.Count -gt 0){ $cbPort.SelectedIndex=0 }
 Log ("检测到的串口: " + $(if($plist.Count -gt 0){ (($plist | ForEach-Object { $_.Port }) -join ", ") }else{"无"}))
 Log "四轴面板｜J1 θ2 1.111步/°(±120°)｜J2 θ1 13.33步/°(±120°)｜J3 z 3200步/mm(0~170)｜J4 θ3 1.111步/°(±120°)"
 Log "先『连接』→ 点动或输入目标（EN 由硬件急停控制，无需软件使能）"
+if(Test-Path $script:cfgBg){ [void](ApplyBg ([IO.File]::ReadAllText($script:cfgBg)).Trim()) }
 [void]$f.ShowDialog()

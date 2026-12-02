@@ -36,3 +36,4 @@ desktop.ini
 *.tmp
 # Word \u4e34\u65f6\u6587\u4ef6
 ~$*
+firmware/tools/panel_bg.cfg

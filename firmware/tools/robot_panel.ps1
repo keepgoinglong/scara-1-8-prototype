@@ -192,6 +192,17 @@ function SectionStyle($box){
     if($box.Text -notmatch '^▍'){ $box.Text = "▍" + $box.Text }
 }
 
+# ---- 顶部强调条 ----
+$topBar=New-Object System.Windows.Forms.Panel
+$topBar.Location=New-Object System.Drawing.Point -ArgumentList 0,0
+$topBar.Size=New-Object System.Drawing.Size -ArgumentList 1560,3
+$topBar.BackColor=$C_ACCENT
+$f.Controls.Add($topBar)
+
+# ---- 版本标签 ----
+$lblVer=LB "SCARA CONTROL SYSTEM  ▍ v1.1" 1108 14 300 22 9 $C_MUTED
+$lblVer.TextAlign=[System.Drawing.ContentAlignment]::MiddleRight
+$f.Controls.Add($lblVer)
 $f.Controls.Add((LB "串口" 12 12 40 24))
 $cbPort=New-Object System.Windows.Forms.ComboBox
 $cbPort.Location=New-Object System.Drawing.Point -ArgumentList 54,10
@@ -451,6 +462,11 @@ $txtLog.BackColor=[System.Drawing.Color]::FromArgb(16,17,20)
 $txtLog.ForeColor=[System.Drawing.Color]::FromArgb(140,220,140)
 $txtLog.Font=New-Object System.Drawing.Font("Consolas",9)
 $txtLog.ReadOnly=$true; $f.Controls.Add($txtLog)
+$logBar=New-Object System.Windows.Forms.Panel
+$logBar.Location=New-Object System.Drawing.Point -ArgumentList 11,602
+$logBar.Size=New-Object System.Drawing.Size -ArgumentList 3,290
+$logBar.BackColor=$C_ACCENT
+$f.Controls.Add($logBar)
 $txtLog.Text = "SCARA 控制系统 v1.1 · 就绪`r`n"
 $bGO.Add_Click({ Send-Cmd "GO"; Log "夹爪展开" })
 $bGC.Add_Click({ Send-Cmd "GC"; Log "夹爪收起" })
@@ -1126,7 +1142,7 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $brWarn= New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(230,150,70))
     $fntTb = New-Object System.Drawing.Font("Consolas",7.5)
     # 表头
-    $g.DrawString("轴",      $fntTb, $brDim, 10, 6)
+    $g.DrawString("▍轴",    $fntTb, $brDim, 8, 6)
     $g.DrawString("角度",    $fntTb, $brDim, 40, 6)
     $g.DrawString("步数",    $fntTb, $brDim, 108, 6)
     $g.DrawString("限位余量", $fntTb, $brDim, 176, 6)
@@ -1155,6 +1171,14 @@ function Draw3D([double]$t1,[double]$t2,[double]$t3,[double]$z){
     $s1 = & $proj 0 0 0; $s2 = & $proj 50 0 0
     $g.DrawLine($penBase, $s1[0], $h-12, $s2[0], $h-12)
     $g.DrawString("50mm", $fnt, $brG, $s2[0]+4, $h-22)
+
+    # ---- 四角括角（方舟式 HUD 边框）----
+    $penC = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(210,232,85,43)),2
+    $CL = 20
+    $g.DrawLine($penC, 3, 3, 3+$CL, 3);        $g.DrawLine($penC, 3, 3, 3, 3+$CL)
+    $g.DrawLine($penC, $w-4, 3, $w-4-$CL, 3);  $g.DrawLine($penC, $w-4, 3, $w-4, 3+$CL)
+    $g.DrawLine($penC, 3, $h-4, 3+$CL, $h-4);  $g.DrawLine($penC, 3, $h-4, 3, $h-4-$CL)
+    $g.DrawLine($penC, $w-4, $h-4, $w-4-$CL, $h-4); $g.DrawLine($penC, $w-4, $h-4, $w-4, $h-4-$CL)
 
     $g.Dispose()
     if($pb3d.Image){ $pb3d.Image.Dispose() }

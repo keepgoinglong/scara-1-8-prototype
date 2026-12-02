@@ -462,7 +462,7 @@ function ZMoveTo([double]$mm){
     if($d -eq 0){ Log "Z 已在目标位置"; return }
     $cap = [int][math]::Round($script:V_Z * $SPMM_Z * ($script:pct / 100.0))
     if($cap -lt 100){ $cap = 100 }
-    if($cap -gt 15900){ $cap = 15900 }
+    if($cap -gt 38000){ $cap = 38000 }        # 固件 MAX_FREQ 40000，Z 为 3200 步/mm 需更高步率
     Send-Cmd ("A" + $AX_Z + " " + $script:A_Z)
     Send-Cmd ("V" + $AX_Z + " " + $cap)
     Send-Cmd ("M" + $AX_Z + " " + $d)
@@ -554,7 +554,7 @@ function MoveJoint([double]$t1, [double]$t2, [double]$t3, [double]$z) {
             $v = [int][math]::Round([math]::Abs($pair[1]) / $T)
             if ($v -lt 20) { $v = 20 }
             if ($v -gt $pair[2]) { $v = [int][math]::Round($pair[2]) }
-            if ($v -gt 15900) { $v = 15900 }
+            if ($pair[0] -eq $AX_Z) { if ($v -gt 38000) { $v = 38000 } } else { if ($v -gt 15900) { $v = 15900 } }
         }
         if ($v -gt 0) { Send-Cmd ("V" + $pair[0] + " " + $v) }
     }
@@ -730,7 +730,7 @@ function SendChunk([int]$d1,[int]$d2,[int]$d3,[int]$d4){
         if([math]::Abs($ds[$ax]) -gt 0){
             $v = [int][math]::Round([math]::Abs($ds[$ax]) / $T)
             if($v -lt 20){ $v = 20 }
-            if($v -gt 15900){ $v = 15900 }
+            if($ax -eq $AX_Z){ if($v -gt 38000){ $v = 38000 } } else { if($v -gt 15900){ $v = 15900 } }
             Send-Cmd ("V" + $ax + " " + $v)
         }
     }
@@ -763,6 +763,11 @@ $bRun.Add_Click({
     $script:run = $true
     $script:chunkCount = 0; $script:badCount = 0
     Log ("=== 运行路径：{0} 点（{1}）===" -f $src.Count, $(if($src -eq $script:path){"插补路径"}else{"取点序列"}))
+    $f0 = $src[0]
+    $dz0 = [double]$f0.z - $script:cur.z
+    Log ("起点对照：当前 z={0:N1} mm，路径首点 z={1:N1} mm，差 {2:+0.0;-0.0} mm" -f $script:cur.z, [double]$f0.z, $dz0)
+    if([math]::Abs($dz0) -gt 30){ Log ("  ⚠ 起点与首点相差 {0:N0} mm，运行会先升降到首点高度" -f [math]::Abs($dz0)) }
+    Log ("首点 Z 步数变化 {0} 步（正=上升）" -f ([int][math]::Round($dz0*$SPMM_Z)))
 
     $prevT1=$script:cur.th1; $prevT2=$script:cur.th2; $prevT3=$script:cur.th3; $prevZ=$script:cur.z
     $accD1=0; $accD2=0; $accD3=0; $accD4=0; $accN=0

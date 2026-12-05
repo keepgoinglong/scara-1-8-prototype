@@ -1,0 +1,55 @@
+{
+  "cal": {
+    "L1": 150.0,
+    "L2": 100.0,
+    "spd_th1": 13.3333,
+    "spd_th2": 1.1111,
+    "spd_th3": 1.1111,
+    "spmm_z": 3200.0,
+    "lim_th1": 119.0,
+    "lim_th2": 119.0,
+    "lim_th3": 119.0,
+    "z_min": 0.0,
+    "z_max": 170.0,
+    "w_max_th1": 25.0,
+    "w_max_th2": 25.0,
+    "w_max_th3": 30.0,
+    "v_max_z": 6.5,
+    "a_xy_safe": 1200,
+    "a_z_safe": 2000,
+    "t_min_seg": 0.4
+  },
+  "serial": {
+    "baud": 115200,
+    "poll_ms": 90,
+    "k_poll_ms": 100
+  },
+  "vision": {
+    "camera_index": 0,
+    "width": 1280,
+    "height": 720,
+    "detect_mode": "bgdiff",
+    "bg_thresh": 30,
+    "adaptive_block": 31,
+    "adaptive_c": 5,
+    "hsv_lo": [0, 0, 0],
+    "hsv_hi": [255, 255, 255],
+    "min_area_px": 300,
+    "max_area_px": 400000,
+    "morph_kernel": 5,
+    "gripper_max_mm": 30.0,
+    "angle_offset_deg": 0.0,
+    "homography_file": "homography.json",
+    "background_file": "background.png"
+  },
+  "z_safe": 120.0,
+  "grab_z": 20.0,
+  "place_z": 25.0,
+  "dual_place": {
+    "enabled": false,
+    "b1": [60.0, 140.0],
+    "b2": [140.0, 140.0],
+    "auto_area_px": 20000
+  },
+  "csv_dir": "logs"
+}

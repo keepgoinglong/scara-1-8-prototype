@@ -37,3 +37,8 @@ desktop.ini
 # Word \u4e34\u65f6\u6587\u4ef6
 ~$*
 firmware/tools/panel_bg.cfg
+
+# scara_host 运行时产物（标定/背景/日志为现场数据）
+firmware/tools/scara_host/logs/
+firmware/tools/scara_host/homography.json
+firmware/tools/scara_host/background.png

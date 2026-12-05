@@ -32,27 +32,75 @@
 #define MIN_FREQ        10U
 #define CREEP_FREQ      50U
 
-/* ===== J2 底座回转硬限位 =====
-   线束限制：底座任何情况下不得超过 ±90°
-   实测标定：80 步/°（28800 步/圈）
-   ±90° = ±7200 步；取 ±7000 步（±87.5°），留 2.5° 安全余量 */
-/* ===== J1 肘部硬限位 =====
-   线束限制：±120°；实测 2.222 步/°（800 步/圈）
-   ±120° = ±266.7 步；取 ±265 步（±119.25°） */
-#define LIM_J1_STEPS    133      /* ±120° @1.111 步/° */
+/* ================= 实测标定宏（上机核对后只改这里）=================
+   核对方法：M2 2400 应转 90°（13.333 步/° × 90），M3 8000 应升 2.5 mm（3200 步/mm）
+   底座 J2：3:1 减速 × 1/16 细分 = 4800 步/圈 = 13.333 步/°
+   大臂 J1 / 腕部 J4：1/2 细分 = 400 步/圈 = 1.111 步/°
+   Z 升降 J3：T8×2 导程 2mm，1/32 = 6400 步/圈 = 3200 步/mm */
+#define J2_STEPS_PER_DEG_MILLI  13333L   /* 13.333 步/°（毫步/度） */
+#define J1_STEPS_PER_DEG_MILLI  1111L    /* 1.111 步/° */
+#define J4_STEPS_PER_DEG_MILLI  1111L    /* 1.111 步/° */
+#define Z_STEPS_PER_MM          3200L    /* 3200 步/mm */
+#define Z_TRAVEL_MM             170L     /* 有效行程裕量 170 mm（物理 184 mm） */
 
-/* ===== J4 小臂硬限位 =====
-   实测：400 步 = 180° -> 800 步/圈，2.222 步/°
-   ±120° = ±266.7 步；取 ±265 步（±119.25°） */
-#define LIM_J4_STEPS    133      /* ±120° @1.111 步/° */
+#define STEPS_FROM_MDEG(md, deg) (((md) * (deg) + 500L) / 1000L)
 
-/* ===== Z 升降软限位（相对零点）=====
-   行程 184 mm，留余量取 0 ~ 174 mm
-   ★ 实测 800 步/mm（1/8 细分）：174 mm × 800 = 139200 步 */
-#define LIM_Z_MAX       544000L      /* 170 mm @3200 步/mm（1/32） */
-#define LIM_Z_MIN       0L
+/* ===== 各轴硬/软限位（由标定宏推导：±120°；Z 行程 0..170mm）===== */
+#define LIM_J1_STEPS    STEPS_FROM_MDEG(J1_STEPS_PER_DEG_MILLI, 120L)  /* 133  */
+#define LIM_J4_STEPS    STEPS_FROM_MDEG(J4_STEPS_PER_DEG_MILLI, 120L)  /* 133  */
+#define LIM_J2_STEPS    STEPS_FROM_MDEG(J2_STEPS_PER_DEG_MILLI, 120L)  /* 1600 */
+#define LIM_Z_TRAVEL    (Z_TRAVEL_MM * Z_STEPS_PER_MM)                 /* 544000 */
+/* Z 限位开关安装位置：0=底部（回零后 pos=0，向上为正，兼容旧面板）
+   1=顶部（回零后 pos=0，向下为负；须同时在面板/上位机翻转 Z 约定） */
+#define HOME_Z_SWITCH_TOP  0
+#if HOME_Z_SWITCH_TOP
+  #define LIM_Z_MIN   (-LIM_Z_TRAVEL)
+  #define LIM_Z_MAX   0L
+#else
+  #define LIM_Z_MIN   0L
+  #define LIM_Z_MAX   (LIM_Z_TRAVEL)
+#endif
 
-#define LIM_J2_STEPS    1600     /* ±120° @13.333 步/° */
+/* ================= 限位开关（机械微动，3 线 V/G/S 模块）=================
+   PA4=Z、PA5=底座 J2、PA6=大臂 J1（第 3 个开关可选）
+   内部上拉；开关另一端接 GND，触发时读到低电平。
+   断 24 V 后可发 LS 手动按压验证通断。 */
+#define LS_PORT          GPIOA
+#define LS_Z_PIN         GPIO_Pin_4
+#define LS_J2_PIN        GPIO_Pin_5
+#define LS_J1_PIN        GPIO_Pin_6
+#define LS_J1_ENABLED    0        /* 1 = 接入第 3 个开关（PA6）后启用 */
+#define LS_ACTIVE_LOW    1        /* 1 = 触发为低电平（开关对地）；0 = 常闭/高电平触发 */
+
+static uint8_t LS_Raw(uint16_t pin)
+{
+    return (GPIO_ReadInputDataBit(LS_PORT, pin) == Bit_SET) ? 1 : 0;
+}
+static uint8_t LS_Trig(uint16_t pin)
+{
+#if LS_ACTIVE_LOW
+    return (uint8_t)!LS_Raw(pin);
+#else
+    return LS_Raw(pin);
+#endif
+}
+static uint8_t LS_Z(void)  { return LS_Trig(LS_Z_PIN); }
+static uint8_t LS_J2(void) { return LS_Trig(LS_J2_PIN); }
+static uint8_t LS_J1(void) { return LS_J1_ENABLED ? LS_Trig(LS_J1_PIN) : 0; }
+
+/* ================= 自动回零（H）参数 ================= */
+#define HOME_Z_DIR           (-1)    /* Z 找零方向：-1=向下（开关在底部）；+1=向上（配 HOME_Z_SWITCH_TOP=1） */
+#define HOME_J2_DIR          (+1)    /* J2 找零方向：+1=正转；按开关安装方向修改 */
+#define HOME_Z_COARSE_HZ     16000U  /* Z 粗找 ≈5 mm/s */
+#define HOME_Z_FINE_HZ       1600U   /* Z 精找 0.5 mm/s */
+#define HOME_J2_COARSE_HZ    200U    /* J2 粗找 15 °/s */
+#define HOME_J2_FINE_HZ      60U     /* J2 精找 4.5 °/s */
+#define HOME_Z_BACKOFF_MM    5L
+#define HOME_Z_LIFT_MM       100L    /* Z 回零后抬升安全高度 */
+#define HOME_J2_BACKOFF_DEG  5L
+#define HOME_SEEK_TMO_MS     90000UL /* 粗找阶段超时 */
+#define HOME_MOVE_TMO_MS     30000UL /* 回退/抬升阶段超时 */
+#define HOME_ACCEL_HZ2       20000UL /* 回零期间临时加速度（≤上限 20000） */
 
 static GPIO_TypeDef *STEP_PORT[NAXIS] = {GPIOA, GPIOA, GPIOA, GPIOA};
 static const uint16_t STEP_PIN[NAXIS] = {GPIO_Pin_0, GPIO_Pin_1, GPIO_Pin_2, GPIO_Pin_3};
@@ -79,6 +127,21 @@ static volatile uint32_t sq_cnt[NAXIS];
 static volatile uint8_t  sq_lvl[NAXIS];
 static volatile uint32_t ramp_acc[NAXIS];    /* 加减速千分累加器 */
 static volatile uint32_t g_ms = 0;           /* 系统毫秒计数 */
+
+/* ---------------- 回零（H）状态机 ---------------- */
+enum {
+    HS_IDLE = 0,
+    HS_Z_COARSE, HS_Z_BACKOFF, HS_Z_FINE, HS_Z_LIFT,
+    HS_J2_COARSE, HS_J2_BACKOFF, HS_J2_FINE
+};
+static volatile uint8_t  home_st    = HS_IDLE;
+static volatile uint8_t  home_ax    = 0xFF;  /* 1ms 中断内检测限位的轴号，0xFF=无 */
+static volatile uint8_t  home_hit   = 0;     /* 中断置位：开关已触发 */
+static volatile uint8_t  home_abort = 0;     /* S 急停置位 */
+static volatile uint8_t  home_relax = 0;     /* 找零期间放宽软限位的轴位掩码 */
+static uint32_t          home_t0    = 0;     /* 当前阶段起始时刻 */
+static uint32_t          home_save_v[NAXIS];
+static uint32_t          home_save_a[NAXIS];
 
 /* ================= 末端执行器：连续旋转舵机 (TIM1_CH1 / PA8) ================= */
 #define SVO_NEUTRAL_US     1500
@@ -108,8 +171,8 @@ static volatile uint32_t v_ax[NAXIS] = {2000, 2000, 2000, 2000};
 /* 各轴方向取反：1 = 与硬件默认相反
    J3（索引2）实测 M3 正数向下，取反使其向上 */
 static const uint8_t DIR_INV[NAXIS] = {0, 0, 1, 0};   /* 每轴速度 */
-static volatile uint32_t accel_hz2     = 8000;   /* 全局默认 */
-static volatile uint32_t accel_ax[NAXIS] = {8000, 8000, 8000, 8000};  /* 各轴独立 */
+static volatile uint32_t accel_hz2     = 2000;   /* 全局默认（历史 A=5000 已致掉电复位，默认保持 2000） */
+static volatile uint32_t accel_ax[NAXIS] = {2000, 2000, 2000, 2000};  /* 各轴独立 */
 static volatile uint8_t  enabled   = 0;
 static volatile uint16_t t_ms      = 0;
 static volatile uint8_t  ms_flag   = 0;
@@ -283,6 +346,12 @@ static void GPIO_Init_All(void)
     g.GPIO_Speed = GPIO_Speed_2MHz;
     GPIO_Init(GPIOC, &g);
     GPIO_SetBits(GPIOC, GPIO_Pin_13);
+
+    /* 限位开关输入：PA4(Z)/PA5(J2)/PA6(J1 预留)，内部上拉，开关对地 */
+    g.GPIO_Pin   = LS_Z_PIN | LS_J2_PIN | LS_J1_PIN;
+    g.GPIO_Mode  = GPIO_Mode_IPU;
+    g.GPIO_Speed = GPIO_Speed_2MHz;
+    GPIO_Init(GPIOA, &g);
 }
 
 static void USART1_Init(uint32_t baud)
@@ -419,6 +488,21 @@ static void Tick_1ms(void)
     uint8_t i;
 
     g_ms++;
+
+    /* 回零找零：限位开关触发即停（在 1ms 节拍内响应，不等走完 todo） */
+    if (home_ax != 0xFF) {
+        uint8_t hit = 0;
+        if (home_ax == 0)      hit = LS_J1();
+        else if (home_ax == 1) hit = LS_J2();
+        else if (home_ax == 2) hit = LS_Z();
+        if (hit) {
+            todo[home_ax]  = 0;
+            f_cur[home_ax] = 0;
+            f_tgt[home_ax] = 0;
+            home_hit = 1;
+        }
+    }
+
     if (++svo_tk10 >= 10U) { svo_tk10 = 0; Servo_Task10ms(); }
     int32_t rem;
     uint32_t vt, vlim;
@@ -429,15 +513,17 @@ static void Tick_1ms(void)
            已停在限位上时反方向指令必须放行，否则会永久锁死 */
         {
             long hi2 = 0, lo2 = 0;
+            uint8_t check = 1;
             if (i == 0) { hi2 = LIM_J1_STEPS;  lo2 = -LIM_J1_STEPS; }
             if (i == 1) { hi2 = LIM_J2_STEPS;  lo2 = -LIM_J2_STEPS; }
             if (i == 2) { hi2 = LIM_Z_MAX;     lo2 = LIM_Z_MIN; }
             if (i == 3) { hi2 = LIM_J4_STEPS;  lo2 = -LIM_J4_STEPS; }
-            if (pos[i] >= hi2 && todo[i] > 0) {
+            if (home_relax & (uint8_t)(1u << i)) check = 0;   /* 找零轴放宽软限位，靠开关+超时兜底 */
+            if (check && pos[i] >= hi2 && todo[i] > 0) {
                 todo[i] = 0; f_tgt[i] = 0; f_cur[i] = 0;
                 continue;
             }
-            if (pos[i] <= lo2 && todo[i] < 0) {
+            if (check && pos[i] <= lo2 && todo[i] < 0) {
                 todo[i] = 0; f_tgt[i] = 0; f_cur[i] = 0;
                 continue;
             }
@@ -485,18 +571,219 @@ static void Tick_1ms(void)
         }
     }
 }
+/* ---------------- 两段式自动回零（H）：先 Z 后 J2 ---------------- */
+static void Home_SaveCal(void)
+{
+    uint8_t i;
+    for (i = 0; i < NAXIS; i++) { home_save_v[i] = v_ax[i]; home_save_a[i] = accel_ax[i]; }
+}
+
+static void Home_RestoreCal(void)
+{
+    uint8_t i;
+    for (i = 0; i < NAXIS; i++) { v_ax[i] = home_save_v[i]; accel_ax[i] = home_save_a[i]; }
+}
+
+/* 回零专用移动：原子设置 DIR + todo，临时速度/加速度（完成后 Home_RestoreCal 还原） */
+static void Home_Move(uint8_t ax, int8_t dir, int32_t steps, uint32_t hz)
+{
+    uint8_t hi = (dir > 0) ? 1 : 0;
+    if (steps < 0) steps = -steps;
+    if (DIR_INV[ax]) hi = (uint8_t)!hi;
+    __disable_irq();
+    if (hi) GPIO_SetBits(DIR_PORT[ax], DIR_PIN[ax]);
+    else    GPIO_ResetBits(DIR_PORT[ax], DIR_PIN[ax]);
+    v_ax[ax]      = hz;
+    accel_ax[ax]  = HOME_ACCEL_HZ2;
+    acc[ax]       = 0;
+    ramp_acc[ax]  = 0;
+    f_tgt[ax]     = hz;
+    todo[ax]      = (dir > 0) ? steps : -steps;
+    __enable_irq();
+}
+
+static void Home_Begin(void)
+{
+    uint8_t i;
+    for (i = 0; i < NAXIS; i++) {
+        if (todo[i] != 0) { printf("ERR BUSY HOME (axis moving)\r\n"); return; }
+    }
+    if (home_st != HS_IDLE) { printf("ERR HOME BUSY\r\n"); return; }
+
+    Home_SaveCal();
+    home_abort = 0;
+    home_hit   = 0;
+    home_relax = (uint8_t)((1u << 2) | (1u << 1));   /* Z、J2 找零期间放宽软限位 */
+    home_t0    = g_ms;
+    home_ax    = 2;
+    /* 粗找 Z：向限位方向最多走满行程 + 余量 */
+    Home_Move(2, (int8_t)HOME_Z_DIR,
+              (int32_t)(LIM_Z_TRAVEL + HOME_Z_BACKOFF_MM * Z_STEPS_PER_MM),
+              HOME_Z_COARSE_HZ);
+    home_st = HS_Z_COARSE;
+    printf("OK HOME START (Z coarse -> fine -> lift, then J2)\r\n");
+}
+
+/* 主循环每圈调用；S 急停置 home_abort，本函数负责收尾 */
+static void Home_Task(void)
+{
+    if (home_st == HS_IDLE) return;
+
+    if (home_abort) {
+        uint8_t i;
+        __disable_irq();
+        for (i = 0; i < NAXIS; i++) { todo[i] = 0; f_tgt[i] = 0; f_cur[i] = 0; }
+        __enable_irq();
+        Home_RestoreCal();
+        home_relax = 0;
+        home_ax    = 0xFF;
+        home_hit   = 0;
+        home_abort = 0;
+        home_st    = HS_IDLE;
+        printf("ERR HOME ABORTED\r\n");
+        return;
+    }
+
+    switch (home_st) {
+    case HS_Z_COARSE:
+        if (home_hit) {
+            home_hit = 0;
+            home_ax  = 0xFF;
+            Home_Move(2, (int8_t)-HOME_Z_DIR, HOME_Z_BACKOFF_MM * Z_STEPS_PER_MM, HOME_Z_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_Z_BACKOFF;
+            printf("... Z coarse hit, backoff %ld mm\r\n", (long)HOME_Z_BACKOFF_MM);
+        } else if ((g_ms - home_t0) > HOME_SEEK_TMO_MS) {
+            printf("ERR HOME Z seek timeout (PA4 限位接线?)\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_Z_BACKOFF:
+        if (todo[2] == 0) {
+            home_ax = 2;
+            Home_Move(2, (int8_t)HOME_Z_DIR,
+                      HOME_Z_BACKOFF_MM * 2L * Z_STEPS_PER_MM, HOME_Z_FINE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_Z_FINE;
+            printf("... Z fine seek\r\n");
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME Z backoff timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_Z_FINE:
+        if (home_hit) {
+            home_hit = 0;
+            home_ax  = 0xFF;
+            pos[2]   = 0;                     /* 精找触发处 = Z 零点 */
+            Home_Move(2, (int8_t)-HOME_Z_DIR, HOME_Z_LIFT_MM * Z_STEPS_PER_MM, HOME_Z_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_Z_LIFT;
+            printf("... Z zeroed, lift %ld mm to safe height\r\n", (long)HOME_Z_LIFT_MM);
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME Z fine timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_Z_LIFT:
+        if (todo[2] == 0) {
+            home_relax &= (uint8_t)~(1u << 2);   /* Z 恢复正常软限位 */
+            home_ax = 1;
+            Home_Move(1, (int8_t)HOME_J2_DIR,
+                      (int32_t)(3L * LIM_J2_STEPS), HOME_J2_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J2_COARSE;
+            printf("... J2 coarse seek\r\n");
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME Z lift timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J2_COARSE:
+        if (home_hit) {
+            home_hit = 0;
+            home_ax  = 0xFF;
+            Home_Move(1, (int8_t)-HOME_J2_DIR,
+                      STEPS_FROM_MDEG(J2_STEPS_PER_DEG_MILLI, HOME_J2_BACKOFF_DEG),
+                      HOME_J2_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J2_BACKOFF;
+            printf("... J2 coarse hit, backoff %ld deg\r\n", (long)HOME_J2_BACKOFF_DEG);
+        } else if ((g_ms - home_t0) > HOME_SEEK_TMO_MS) {
+            printf("ERR HOME J2 seek timeout (PA5 限位接线?)\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J2_BACKOFF:
+        if (todo[1] == 0) {
+            home_ax = 1;
+            Home_Move(1, (int8_t)HOME_J2_DIR,
+                      STEPS_FROM_MDEG(J2_STEPS_PER_DEG_MILLI, HOME_J2_BACKOFF_DEG * 2L),
+                      HOME_J2_FINE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J2_FINE;
+            printf("... J2 fine seek\r\n");
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME J2 backoff timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J2_FINE:
+        if (home_hit) {
+            home_hit   = 0;
+            home_ax    = 0xFF;
+            pos[1]     = 0;                   /* 精找触发处 = J2 零点 */
+            home_relax = 0;
+            Home_RestoreCal();
+            home_st = HS_IDLE;
+            printf("OK HOME (Z=0 lifted %ld mm, J2=0)\r\n", (long)HOME_Z_LIFT_MM);
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME J2 fine timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    default:
+        home_st = HS_IDLE;
+        break;
+    }
+    return;
+
+home_fail:
+    {
+        uint8_t i;
+        __disable_irq();
+        for (i = 0; i < NAXIS; i++) { todo[i] = 0; f_tgt[i] = 0; f_cur[i] = 0; }
+        __enable_irq();
+    }
+    Home_RestoreCal();
+    home_relax = 0;
+    home_ax    = 0xFF;
+    home_hit   = 0;
+    home_st    = HS_IDLE;
+    printf("ERR HOME FAILED\r\n");
+}
+
 /* ---------------- 命令 ---------------- */
 static void Print_Help(void)
 {
     printf("\r\n=== SCARA 3-axis (J1/J2 rot, J3 lift) ===\r\n");
     printf("?           help\r\n");
     printf("E <0|1>     disable / enable\r\n");
-    printf("V <hz>      speed limit (<=6000)\r\n");
-    printf("A <hz2>     accel (<=20000)\r\n");
+    printf("V <hz>      speed limit (1..40000)\r\n");
+    printf("A <hz2>     accel (100..20000, default 2000)\r\n");
     printf("M1 <steps>  J1 relative   e.g. M1 3200\r\n");
-    printf("M2 <steps>  J2 relative\r\n");
-    printf("M3 <steps>  J3 lift, 800 step/mm (1/8)  e.g. M3 8000 = 10mm\r\n");
+    printf("M2 <steps>  J2 relative, 13.333 step/deg  e.g. M2 2400 = 180deg\r\n");
+    printf("M3 <steps>  J3 lift, 3200 step/mm (1/32)  e.g. M3 8000 = 2.5mm\r\n");
     printf("M4 <steps>  J4 wrist/forearm (STEP=PA3 DIR=PB11)\r\n");
+    printf("H           two-stage homing: Z first (zero+lift), then J2 -> OK HOME\r\n");
+    printf("LS          limit switch states: LS Z=.. J2=.. J1=..\r\n");
     printf("--- end effector servo (TIM1_CH1/PA8, 50Hz) ---\r\n");
     printf("W <us>      pulse 500..2500 (1500=stop for CR servo)\r\n");
     printf("J+ / J- / J0  jog, auto-stop 400ms after last J\r\n");
@@ -510,7 +797,8 @@ static void Print_Help(void)
     printf("Z           zero all\r\n");
     printf("MS <6>      1/16 microstep\r\n");
     printf("SQ<ax> <hz>  pulse test, e.g. SQ1 1000 (0=off)\r\n");
-    printf("NOTE: J1 +/-265  J2 +/-7000  J4 +/-265 steps\r\n");
+    printf("NOTE: J1 +/-%ld  J2 +/-%ld  J4 +/-%ld steps; Z 0..%ld steps\r\n",
+           (long)LIM_J1_STEPS, (long)LIM_J2_STEPS, (long)LIM_J4_STEPS, (long)LIM_Z_MAX);
 }
 
 static void Print_Status(void)
@@ -666,10 +954,25 @@ static void Exec(char *line)
             return;
         }
         for (ax = 0; ax < NAXIS; ax++) { f_tgt[ax] = 0; todo[ax] = 0; f_cur[ax] = 0; sq_hz[ax] = 0; }
+        if (home_st != HS_IDLE) home_abort = 1;   /* 回零中急停：状态机在 Home_Task 收尾 */
         printf("OK stop\r\n");
         return;
 
     case 'P': case 'p': Print_Status(); return;
+
+    case 'H': case 'h':          /* 两段式回零：先 Z 后 J2 */
+        Home_Begin();
+        return;
+
+    case 'L': case 'l':          /* LS：限位开关实时状态（断 24V 可手动按压验证） */
+        if (line[1] == 'S' || line[1] == 's') {
+            printf("LS Z=%d J2=%d J1=%d%s\r\n",
+                   (int)LS_Z(), (int)LS_J2(), (int)LS_Trig(LS_J1_PIN),
+                   LS_J1_ENABLED ? "" : " (J1未启用)");
+        } else {
+            printf("ERR use LS\r\n");
+        }
+        return;
 
     case 'K': case 'k':          /* 紧凑状态：K p1 p2 p3 p4 en  （约 20 字符） */
         printf("K %ld %ld %ld %ld %d\r\n",
@@ -705,6 +1008,7 @@ static void Exec(char *line)
 
         if (v == 0) { printf("ERR steps=0\r\n"); return; }
         ax -= 1;
+        if (home_st != HS_IDLE) { printf("ERR HOME BUSY\r\n"); return; }
         /* 硬限位检查：目标 = 当前位置 + 未走完剩余量 + 本次增量
            （排队累加时也不会越界） */
         {
@@ -722,23 +1026,32 @@ static void Exec(char *line)
                 }
             }
         }
-        /* 连续点按 = 累加排队：同向等效连续运动，反向则依次走完 */
+        /* 运动中保护：同向累加排队；反向直接拒绝（防半途换向丢步/扫撞）
+           启动路径用 __disable_irq 原子更新 DIR 与 todo，防止 1ms 中断
+           在换向瞬间取到旧方向；printf 一律放在关中断区之外 */
         if (todo[ax] != 0) {
+            if ((todo[ax] > 0) != (v > 0)) {
+                printf("ERR BUSY%d (moving %ld, reverse rejected)\r\n",
+                       ax + 1, (long)todo[ax]);
+                return;
+            }
             __disable_irq();
-            todo[ax] += v;
+            todo[ax] += (int32_t)v;
             __enable_irq();
             printf("OK M%d queued %ld\r\n", ax + 1, (long)todo[ax]);
             return;
         }
+        __disable_irq();
         {
             uint8_t hi = (v > 0) ? 1 : 0;
-            if (DIR_INV[ax]) hi = !hi;
+            if (DIR_INV[ax]) hi = (uint8_t)!hi;
             if (hi) GPIO_SetBits(DIR_PORT[ax], DIR_PIN[ax]);
             else    GPIO_ResetBits(DIR_PORT[ax], DIR_PIN[ax]);
+            acc[ax]   = 0;
+            f_tgt[ax] = v_ax[ax];
+            todo[ax]  = (int32_t)v;
         }
-        todo[ax] = (int32_t)v;
-        acc[ax]  = 0;
-        f_tgt[ax] = v_ax[ax];
+        __enable_irq();
         printf("OK M%d %ld\r\n", ax + 1, v);
         return;
 
@@ -798,6 +1111,7 @@ int main(void)
 
     while (1) {
         Poll_UART();
+        Home_Task();               /* 两段式回零状态机（S 置 home_abort 收尾） */
         if (tick_pend) {
             while (tick_pend) { tick_pend--; Tick_1ms(); }
             ms_flag = 0;

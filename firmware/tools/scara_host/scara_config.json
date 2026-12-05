@@ -2,7 +2,7 @@
   "cal": {
     "L1": 150.0,
     "L2": 100.0,
-    "spd_th1": 13.3333,
+    "spd_th1": 40.0,
     "spd_th2": 1.1111,
     "spd_th3": 1.1111,
     "spmm_z": 3200.0,
@@ -25,31 +25,59 @@
     "k_poll_ms": 100
   },
   "vision": {
-    "camera_index": 0,
+    "camera_index": 1,
     "width": 1280,
     "height": 720,
-    "detect_mode": "bgdiff",
+    "detect_mode": "hsv_red",
     "bg_thresh": 30,
     "adaptive_block": 31,
     "adaptive_c": 5,
-    "hsv_lo": [0, 0, 0],
-    "hsv_hi": [255, 255, 255],
+    "hsv_lo": [
+      0,
+      0,
+      0
+    ],
+    "hsv_hi": [
+      255,
+      255,
+      255
+    ],
     "min_area_px": 300,
     "max_area_px": 400000,
     "morph_kernel": 5,
     "gripper_max_mm": 30.0,
     "angle_offset_deg": 0.0,
     "homography_file": "homography.json",
-    "background_file": "background.png"
+    "background_file": "background.png",
+    "red_s_min": 90,
+    "red_v_min": 50
   },
   "z_safe": 120.0,
   "grab_z": 20.0,
   "place_z": 25.0,
   "dual_place": {
     "enabled": false,
-    "b1": [60.0, 140.0],
-    "b2": [140.0, 140.0],
+    "b1": [
+      60.0,
+      140.0
+    ],
+    "b2": [
+      140.0,
+      140.0
+    ],
     "auto_area_px": 20000
   },
-  "csv_dir": "logs"
+  "csv_dir": "logs",
+  "scan_pose": {
+    "th1": 0.0,
+    "th2": -105.0,
+    "th3": 0.0,
+    "z": 100.0
+  },
+  "stack": {
+    "block_h": 30.0,
+    "z_pick": 20.0,
+    "margin": 1.5,
+    "z_safe": 120.0
+  }
 }

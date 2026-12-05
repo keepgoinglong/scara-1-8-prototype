@@ -25,12 +25,12 @@ CAL = {
     "L1": 150.0,              # 第一臂长 mm
     "L2": 100.0,              # 第二臂长 mm
     # 换算（以 505a67b 为默认，Z 轴请以实测为准修改：800 / 1600 / 3200）
-    "spd_th1": 13.3333,       # J2 底座 步/° (4800 步/圈, 3:1 * 1/8)
+    "spd_th1": 40.0,          # J2 底座 步/° (2026-12-05 实测 14400 步/圈)
     "spd_th2": 1.1111,        # J1 肘部 步/° (400 步/圈, 1/2)
     "spd_th3": 1.1111,        # J4 腕部 步/° (400 步/圈, 1/2)
     "spmm_z":  800.0,         # J3 升降 步/mm（请按 M3 8000 实测确认）
     # 软限位（物理量）
-    "lim_th1": 120.0,         # 底座 ±° (对应 ±1600 步 @13.333)
+    "lim_th1": 120.0,         # 底座 ±° (对应 ±4800 步 @40)
     "lim_th2": 119.0,         # 肘部 ±° (对应 ±133 步 @1.111)
     "lim_th3": 119.0,         # 腕部 ±° (对应 ±133 步 @1.111)
     "z_min":   0.0,
@@ -305,6 +305,11 @@ def compile_gate_plan(
                 t3 = cur_q[2] if item.th3 is None else item.th3
             elif item.x is not None and item.y is not None:
                 t1, t2, t3 = ik_planar_continuous(item.x, item.y, cur_q[0], cur_q[1], cur_q[2])
+                # 队列项显式给出的 θ3 优先（J4 腕部对齐六棱柱侧面），否则沿用连续解
+                if item.th3 is not None:
+                    t3 = float(item.th3)
+                    if abs(t3) > CAL["lim_th3"]:
+                        raise ValueError(f"#{idx} θ3={t3:.1f} 超出腕部软限位 ±{CAL['lim_th3']:.1f}")
             else:
                 t1, t2, t3 = cur_q[0], cur_q[1], cur_q[2]
 

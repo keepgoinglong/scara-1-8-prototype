@@ -33,11 +33,11 @@
 #define CREEP_FREQ      50U
 
 /* ================= 实测标定宏（上机核对后只改这里）=================
-   核对方法：M2 2400 应转 90°（13.333 步/° × 90），M3 8000 应升 2.5 mm（3200 步/mm）
-   底座 J2：3:1 减速 × 1/16 细分 = 4800 步/圈 = 13.333 步/°
+   核对方法：M2 4800 应转 120°（40 步/° × 120），M3 8000 应升 2.5 mm（3200 步/mm）
+   底座 J2：2026-12-05 上机实测 40 步/°（14400 步/圈；等效两级 3:1 × 1/8 细分）
    大臂 J1 / 腕部 J4：1/2 细分 = 400 步/圈 = 1.111 步/°
    Z 升降 J3：T8×2 导程 2mm，1/32 = 6400 步/圈 = 3200 步/mm */
-#define J2_STEPS_PER_DEG_MILLI  13333L   /* 13.333 步/°（毫步/度） */
+#define J2_STEPS_PER_DEG_MILLI  40000L   /* 40 步/°（毫步/度，2026-12-05 实测校正） */
 #define J1_STEPS_PER_DEG_MILLI  1111L    /* 1.111 步/° */
 #define J4_STEPS_PER_DEG_MILLI  1111L    /* 1.111 步/° */
 #define Z_STEPS_PER_MM          3200L    /* 3200 步/mm */
@@ -48,7 +48,7 @@
 /* ===== 各轴硬/软限位（由标定宏推导：±120°；Z 行程 0..170mm）===== */
 #define LIM_J1_STEPS    STEPS_FROM_MDEG(J1_STEPS_PER_DEG_MILLI, 120L)  /* 133  */
 #define LIM_J4_STEPS    STEPS_FROM_MDEG(J4_STEPS_PER_DEG_MILLI, 120L)  /* 133  */
-#define LIM_J2_STEPS    STEPS_FROM_MDEG(J2_STEPS_PER_DEG_MILLI, 120L)  /* 1600 */
+#define LIM_J2_STEPS    STEPS_FROM_MDEG(J2_STEPS_PER_DEG_MILLI, 120L)  /* 4800 */
 #define LIM_Z_TRAVEL    (Z_TRAVEL_MM * Z_STEPS_PER_MM)                 /* 544000 */
 /* Z 限位开关安装位置：0=底部（回零后 pos=0，向上为正，兼容旧面板）
    1=顶部（回零后 pos=0，向下为负；须同时在面板/上位机翻转 Z 约定） */
@@ -69,7 +69,7 @@
 #define LS_Z_PIN         GPIO_Pin_4
 #define LS_J2_PIN        GPIO_Pin_5
 #define LS_J1_PIN        GPIO_Pin_6
-#define LS_J1_ENABLED    0        /* 1 = 接入第 3 个开关（PA6）后启用 */
+#define LS_J1_ENABLED    1        /* 1 = 接入第 3 个开关（PA6）后启用（2026-12-05 起 J1 回零启用） */
 #define LS_ACTIVE_LOW    1        /* 1 = 触发为低电平（开关对地）；0 = 常闭/高电平触发 */
 
 static uint8_t LS_Raw(uint16_t pin)
@@ -90,14 +90,28 @@ static uint8_t LS_J1(void) { return LS_J1_ENABLED ? LS_Trig(LS_J1_PIN) : 0; }
 
 /* ================= 自动回零（H）参数 ================= */
 #define HOME_Z_DIR           (-1)    /* Z 找零方向：-1=向下（开关在底部）；+1=向上（配 HOME_Z_SWITCH_TOP=1） */
-#define HOME_J2_DIR          (+1)    /* J2 找零方向：+1=正转；按开关安装方向修改 */
+#define HOME_J2_DIR          (-1)    /* J2 找零方向：-1=转向开关安装侧（单侧极限，如 -85°）；装反改 +1 */
+#define HOME_J1_DIR          (-1)    /* J1 找零方向：-1=转向肘部开关侧（单侧极限，如 -110°）；装反改 +1 */
 #define HOME_Z_COARSE_HZ     16000U  /* Z 粗找 ≈5 mm/s */
 #define HOME_Z_FINE_HZ       1600U   /* Z 精找 0.5 mm/s */
-#define HOME_J2_COARSE_HZ    200U    /* J2 粗找 15 °/s */
-#define HOME_J2_FINE_HZ      60U     /* J2 精找 4.5 °/s */
+#define HOME_J2_COARSE_HZ    600U    /* J2 粗找 15 °/s（600 步/s ÷ 40 步/°） */
+#define HOME_J2_FINE_HZ      180U    /* J2 精找 4.5 °/s（180 步/s ÷ 40 步/°） */
+#define HOME_J1_COARSE_HZ    17U     /* J1 粗找 ≈15 °/s（17 步/s ÷ 1.111；装反会背离开关） */
+#define HOME_J1_FINE_HZ      10U     /* J1 精找 ≈9 °/s（5 步/s 低于 MIN_FREQ 10，取 10） */
 #define HOME_Z_BACKOFF_MM    5L
 #define HOME_Z_LIFT_MM       100L    /* Z 回零后抬升安全高度 */
 #define HOME_J2_BACKOFF_DEG  5L
+#define HOME_J1_BACKOFF_DEG  5L
+/* ---- 旋转轴极限位偏置（开关装在单侧行程极限，而非几何 0°）----
+   精找触发处即为该极限角：先把 pos 置为偏置步数，再自动走回几何 0°。
+   若开关改装在 +85°/+110° 一侧，把 OFFSET_DEG 改成正值即可（回程方向自动翻转）。 */
+#define HOME_J2_OFFSET_DEG   (-85L)  /* J2 开关触发处相对几何 0°（单侧极限） */
+#define HOME_J1_OFFSET_DEG   (-110L) /* J1 开关触发处相对几何 0°（单侧极限） */
+#define STEPS_SIGNED(md, deg) \
+    (((deg) >= 0) ? STEPS_FROM_MDEG((md), (deg)) : -STEPS_FROM_MDEG((md), -(deg)))
+#define HOME_J2_OFFSET_STEPS STEPS_SIGNED(J2_STEPS_PER_DEG_MILLI, HOME_J2_OFFSET_DEG)
+#define HOME_J1_OFFSET_STEPS STEPS_SIGNED(J1_STEPS_PER_DEG_MILLI, HOME_J1_OFFSET_DEG)
+#define HOME_J1_RETURN_DEG   0L      /* J1 回零后停靠角：0°=几何零位；想直接停在折臂扫描位可取 -105 */
 #define HOME_SEEK_TMO_MS     90000UL /* 粗找阶段超时 */
 #define HOME_MOVE_TMO_MS     30000UL /* 回退/抬升阶段超时 */
 #define HOME_ACCEL_HZ2       20000UL /* 回零期间临时加速度（≤上限 20000） */
@@ -132,7 +146,8 @@ static volatile uint32_t g_ms = 0;           /* 系统毫秒计数 */
 enum {
     HS_IDLE = 0,
     HS_Z_COARSE, HS_Z_BACKOFF, HS_Z_FINE, HS_Z_LIFT,
-    HS_J2_COARSE, HS_J2_BACKOFF, HS_J2_FINE
+    HS_J2_COARSE, HS_J2_BACKOFF, HS_J2_FINE, HS_J2_RETURN,
+    HS_J1_COARSE, HS_J1_BACKOFF, HS_J1_FINE, HS_J1_RETURN
 };
 static volatile uint8_t  home_st    = HS_IDLE;
 static volatile uint8_t  home_ax    = 0xFF;  /* 1ms 中断内检测限位的轴号，0xFF=无 */
@@ -621,7 +636,8 @@ static void Home_Begin(void)
               (int32_t)(LIM_Z_TRAVEL + HOME_Z_BACKOFF_MM * Z_STEPS_PER_MM),
               HOME_Z_COARSE_HZ);
     home_st = HS_Z_COARSE;
-    printf("OK HOME START (Z coarse -> fine -> lift, then J2)\r\n");
+    printf("OK HOME START (Z coarse -> fine -> lift, then J2 -> 0, then J1 -> %ld)\r\n",
+           (long)HOME_J1_RETURN_DEG);
 }
 
 /* 主循环每圈调用；S 急停置 home_abort，本函数负责收尾 */
@@ -736,15 +752,107 @@ static void Home_Task(void)
 
     case HS_J2_FINE:
         if (home_hit) {
+            long ret;
             home_hit   = 0;
             home_ax    = 0xFF;
-            pos[1]     = 0;                   /* 精找触发处 = J2 零点 */
+            pos[1]     = (int32_t)HOME_J2_OFFSET_STEPS;   /* 开关触发处 = 单侧极限角 */
+            /* 从偏置位置走回几何 0°（方向随 OFFSET 正负自动翻转） */
+            ret = -(long)HOME_J2_OFFSET_STEPS;
+            Home_Move(1, (ret > 0) ? 1 : -1, (int32_t)((ret > 0) ? ret : -ret),
+                      HOME_J2_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J2_RETURN;
+            printf("... J2 zeroed @%ld deg, return to 0 deg\r\n", (long)HOME_J2_OFFSET_DEG);
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME J2 fine timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J2_RETURN:
+        if (todo[1] == 0) {
+            home_relax &= (uint8_t)~(1u << 1);   /* J2 恢复正常软限位 */
+            home_relax |= (uint8_t)(1u << 0);    /* J1 找零期间放宽软限位 */
+            home_ax = 0;
+            Home_Move(0, (int8_t)HOME_J1_DIR,
+                      (int32_t)(3L * LIM_J1_STEPS), HOME_J1_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J1_COARSE;
+            printf("... J1 coarse seek\r\n");
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME J2 return timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J1_COARSE:
+        if (home_hit) {
+            home_hit = 0;
+            home_ax  = 0xFF;
+            Home_Move(0, (int8_t)-HOME_J1_DIR,
+                      STEPS_FROM_MDEG(J1_STEPS_PER_DEG_MILLI, HOME_J1_BACKOFF_DEG),
+                      HOME_J1_COARSE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J1_BACKOFF;
+            printf("... J1 coarse hit, backoff %ld deg\r\n", (long)HOME_J1_BACKOFF_DEG);
+        } else if ((g_ms - home_t0) > HOME_SEEK_TMO_MS) {
+            printf("ERR HOME J1 seek timeout (PA6 限位接线?)\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J1_BACKOFF:
+        if (todo[0] == 0) {
+            home_ax = 0;
+            Home_Move(0, (int8_t)HOME_J1_DIR,
+                      STEPS_FROM_MDEG(J1_STEPS_PER_DEG_MILLI, HOME_J1_BACKOFF_DEG * 2L),
+                      HOME_J1_FINE_HZ);
+            home_t0 = g_ms;
+            home_st = HS_J1_FINE;
+            printf("... J1 fine seek\r\n");
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME J1 backoff timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J1_FINE:
+        if (home_hit) {
+            long ret;
+            home_hit   = 0;
+            home_ax    = 0xFF;
+            pos[0]     = (int32_t)HOME_J1_OFFSET_STEPS;   /* 开关触发处 = 单侧极限角 */
+            ret = STEPS_SIGNED(J1_STEPS_PER_DEG_MILLI, HOME_J1_RETURN_DEG)
+                  - (long)HOME_J1_OFFSET_STEPS;
+            if (ret == 0) {
+                home_relax = 0;
+                Home_RestoreCal();
+                home_st = HS_IDLE;
+                printf("OK HOME (Z=0 lifted %ld mm, J2=0, J1@%ld)\r\n",
+                       (long)HOME_Z_LIFT_MM, (long)HOME_J1_OFFSET_DEG);
+            } else {
+                Home_Move(0, (ret > 0) ? 1 : -1, (int32_t)((ret > 0) ? ret : -ret),
+                          HOME_J1_COARSE_HZ);
+                home_t0 = g_ms;
+                home_st = HS_J1_RETURN;
+                printf("... J1 zeroed @%ld deg, return to %ld deg\r\n",
+                       (long)HOME_J1_OFFSET_DEG, (long)HOME_J1_RETURN_DEG);
+            }
+        } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
+            printf("ERR HOME J1 fine timeout\r\n");
+            goto home_fail;
+        }
+        break;
+
+    case HS_J1_RETURN:
+        if (todo[0] == 0) {
             home_relax = 0;
             Home_RestoreCal();
             home_st = HS_IDLE;
-            printf("OK HOME (Z=0 lifted %ld mm, J2=0)\r\n", (long)HOME_Z_LIFT_MM);
+            printf("OK HOME (Z=0 lifted %ld mm, J2=0, J1=%ld)\r\n",
+                   (long)HOME_Z_LIFT_MM, (long)HOME_J1_RETURN_DEG);
         } else if ((g_ms - home_t0) > HOME_MOVE_TMO_MS) {
-            printf("ERR HOME J2 fine timeout\r\n");
+            printf("ERR HOME J1 return timeout\r\n");
             goto home_fail;
         }
         break;
@@ -779,10 +887,11 @@ static void Print_Help(void)
     printf("V <hz>      speed limit (1..40000)\r\n");
     printf("A <hz2>     accel (100..20000, default 2000)\r\n");
     printf("M1 <steps>  J1 relative   e.g. M1 3200\r\n");
-    printf("M2 <steps>  J2 relative, 13.333 step/deg  e.g. M2 2400 = 180deg\r\n");
+    printf("M2 <steps>  J2 relative, 40 step/deg  e.g. M2 4800 = 120deg\r\n");
     printf("M3 <steps>  J3 lift, 3200 step/mm (1/32)  e.g. M3 8000 = 2.5mm\r\n");
     printf("M4 <steps>  J4 wrist/forearm (STEP=PA3 DIR=PB11)\r\n");
-    printf("H           two-stage homing: Z first (zero+lift), then J2 -> OK HOME\r\n");
+    printf("H           homing: Z -> lift, J2 -> offset(%lddeg) -> 0, J1 -> offset(%lddeg) -> %ld\r\n",
+           (long)HOME_J2_OFFSET_DEG, (long)HOME_J1_OFFSET_DEG, (long)HOME_J1_RETURN_DEG);
     printf("LS          limit switch states: LS Z=.. J2=.. J1=..\r\n");
     printf("--- end effector servo (TIM1_CH1/PA8, 50Hz) ---\r\n");
     printf("W <us>      pulse 500..2500 (1500=stop for CR servo)\r\n");

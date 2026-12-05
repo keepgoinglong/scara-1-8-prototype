@@ -17,7 +17,7 @@ DEFAULT_CONFIG = {
     "cal": {
         "L1": 150.0,
         "L2": 100.0,
-        "spd_th1": 13.3333,   # J2 底座 步/°（4800 步/圈，3:1 × 1/8）
+        "spd_th1": 40.0,      # J2 底座 步/°（2026-12-05 实测 14400 步/圈）
         "spd_th2": 1.1111,    # J1 肘部 步/°（400 步/圈，1/2）
         "spd_th3": 1.1111,    # J4 腕部 步/°（400 步/圈，1/2）
         "spmm_z": 3200.0,     # J3 升降 步/mm（1/32，T8×2）
@@ -45,12 +45,14 @@ DEFAULT_CONFIG = {
         "camera_index": 0,
         "width": 1280,
         "height": 720,
-        "detect_mode": "bgdiff",     # bgdiff | adaptive | hsv
+        "detect_mode": "hsv_red",    # bgdiff | adaptive | hsv | hsv_red（红色双区间预设）
         "bg_thresh": 30,             # 背景差分阈值（0~255）
         "adaptive_block": 31,        # 自适应阈值窗口（奇数）
         "adaptive_c": 5,
-        "hsv_lo": [0, 0, 0],         # HSV 颜色分割下限（如木色方块按需修改）
+        "hsv_lo": [0, 0, 0],         # 通用 HSV 颜色分割下限
         "hsv_hi": [255, 255, 255],
+        "red_s_min": 90,             # 红色预设：饱和度下限（黑布垫上亮红块通常 >120）
+        "red_v_min": 50,             # 红色预设：明度下限（滤掉暗红噪点/反光）
         "min_area_px": 300,          # 面积噪点过滤（像素²）
         "max_area_px": 400000,
         "morph_kernel": 5,           # 形态学核尺寸（0=不做）
@@ -59,10 +61,24 @@ DEFAULT_CONFIG = {
         "homography_file": "homography.json",
         "background_file": "background.png",
     },
+    # ---- 折臂扫描位（固定底座 θ1=0 拍照，肘部向外折开让出黑垫子视野）----
+    "scan_pose": {
+        "th1": 0.0,
+        "th2": -105.0,    # 肘部外折角（按不拉扯舵机线的一侧配置）
+        "th3": 0.0,
+        "z": 100.0,
+    },
     # ---- 抓取 / 放置 ----
     "z_safe": 120.0,
     "grab_z": 20.0,
     "place_z": 25.0,
+    # ---- 双物块自动叠放（Auto-Stack）----
+    "stack": {
+        "block_h": 30.0,     # 六棱柱高度 H (mm)
+        "z_pick": 20.0,      # 抓取高度 z_pick (mm)
+        "margin": 1.5,       # 叠放缓冲余量 (mm)
+        "z_safe": 120.0,     # 叠放安全高度，须 ≥ z_pick + 2H + 20
+    },
     "dual_place": {
         "enabled": False,
         "b1": [60.0, 140.0],     # 分拣放置点 B1

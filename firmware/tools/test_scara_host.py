@@ -242,6 +242,18 @@ class TestVision(unittest.TestCase):
         self.assertTrue(ok)
         self.assertAlmostEqual(th3, -10.0, places=6)
 
+    def test_hsv_red_preset_dual_interval(self):
+        """红色双区间预设：亮红检出，灰白干扰（低饱和）不误检。"""
+        img = np.zeros((480, 640, 3), dtype=np.uint8)
+        img[140:340, 240:400] = (0, 0, 220)        # 亮红块（BGR）
+        img[50:90, 50:130] = (200, 200, 200)       # 灰白干扰块
+        vcfg = copy.deepcopy(self.cfg["vision"])
+        vcfg["detect_mode"] = "hsv_red"
+        targets = vision.detect_targets(img, vcfg, H=None)
+        self.assertEqual(len(targets), 1)
+        self.assertAlmostEqual(targets[0].u, 320.0, delta=3.0)
+        self.assertAlmostEqual(targets[0].v, 240.0, delta=3.0)
+
 
 # ====================================================================
 # 3) 门字形编译：Z / XY 严格互斥
@@ -381,6 +393,93 @@ class TestRecorder(unittest.TestCase):
         self.assertAlmostEqual(float(row[9]), 10.0, delta=0.01)   # z=32000/3200
         self.assertAlmostEqual(float(row[10]), th1 * 2.0, delta=0.02)
         self.assertEqual(row[-1], "OPEN")
+
+
+# ====================================================================
+# 6) Auto-Stack：叠放几何 / 双目标选择 / J4 对齐 / 门字形互斥
+# ====================================================================
+class TestAutoStack(unittest.TestCase):
+    def setUp(self):
+        self.cfg = copy.deepcopy(cfgmod.DEFAULT_CONFIG)
+        pb.apply_cal(self.cfg)
+
+    @staticmethod
+    def _t(x, y, angle=30.0, area=20000.0):
+        return vision.Target(u=100.0, v=100.0, x=x, y=y, short_mm=20.0, long_mm=25.0,
+                             angle_deg=angle, area_px=area, box_robot=None, width_ok=True)
+
+    def test_z_place_formula(self):
+        g = pb.stack_geometry(20.0, 30.0, 1.5, 120.0)
+        self.assertAlmostEqual(g["z_place"], 51.5)          # z_pick + H + margin
+        self.assertAlmostEqual(g["z_safe_min"], 100.0)      # z_pick + 2H + 20
+
+    def test_z_safe_insufficient_rejected(self):
+        with self.assertRaises(ValueError):
+            pb.stack_geometry(20.0, 30.0, 1.5, 99.0)
+        g = pb.stack_geometry(20.0, 30.0, 1.5, 100.0)       # 恰等于下限允许
+        self.assertAlmostEqual(g["z_safe_min"], 100.0)
+
+    def test_select_pair_filters_unreachable_and_sorts_by_x(self):
+        # (10,10) 半径 14 mm < |L1-L2|=50 → 不可达，应被过滤
+        targets = [self._t(180.0, 40.0), self._t(10.0, 10.0), self._t(140.0, 80.0)]
+        pick, base = pb.select_stack_pair(targets, self.cfg)
+        self.assertAlmostEqual(pick.x, 140.0)               # X 小者为被抓源块
+        self.assertAlmostEqual(base.x, 180.0)
+        with self.assertRaises(ValueError):                 # 可用目标不足 2 个
+            pb.select_stack_pair([self._t(180.0, 40.0), self._t(10.0, 10.0)], self.cfg)
+
+    def test_j4_alignment_at_pick_pose(self):
+        t = self._t(160.0, 60.0, angle=30.0)
+        th1, th2, th3, ok = pb.align_th3(t, self.cfg)
+        expect, _ok2 = vision.suggested_th3(30.0, th1, th2, self.cfg, cur_th3=0.0)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(th3, expect, places=6)
+        # 反解出的抓取位姿应能正解回目标 XY
+        x, y, _phi = pb.gp.fk_planar(th1, th2, th3)
+        self.assertAlmostEqual(x, 160.0, delta=0.5)
+        self.assertAlmostEqual(y, 60.0, delta=0.5)
+
+    def test_stack_plan_sequence_and_z_xy_exclusion(self):
+        targets = [self._t(150.0, 90.0, angle=25.0), self._t(180.0, -20.0, angle=-10.0)]
+        info = pb.stack_plan(targets, self.cfg)
+        self.assertAlmostEqual(info["z_place"], 20.0 + 30.0 + 1.5)
+        kinds = [it["kind"] for it in info["items"]]
+        self.assertEqual(kinds, ["GRIP_OPEN", "MOVE", "MOVE", "GRIP_CLOSE", "MOVE",
+                                 "MOVE", "MOVE", "GRIP_OPEN", "MOVE", "MOVE"])
+        self.assertAlmostEqual(info["items"][6]["z"], info["z_place"])
+        plan = pb.compile_plan(info["items"], pb.scan_pose(self.cfg),
+                               self.cfg["stack"]["z_safe"])
+        self.assertGreater(len(plan), 6)
+        for seg in plan:
+            if seg.seg_type == "Z_ONLY":
+                self.assertFalse([c for c in seg.serial_cmds
+                                  if c.startswith(("M1", "M2", "M4"))], seg.note)
+                self.assertTrue(any(c.startswith("M3") for c in seg.serial_cmds))
+            elif seg.seg_type == "XY_ONLY":
+                self.assertFalse([c for c in seg.serial_cmds if c.startswith("M3")], seg.note)
+        # 必须出现「从 z_safe 降至 z_pick」的纯 Z 段
+        z_steps = [int(c.split()[1]) for seg in plan if seg.seg_type == "Z_ONLY"
+                   for c in seg.serial_cmds if c.startswith("M3")]
+        z_pick_steps = int(round((self.cfg["stack"]["z_pick"] - self.cfg["stack"]["z_safe"])
+                                 * self.cfg["cal"]["spmm_z"]))
+        self.assertIn(z_pick_steps, z_steps)
+
+    def test_xy_move_uses_explicit_th3(self):
+        # 队列项显式 θ3 必须在 XY 段生效（J4 对齐六棱柱平行侧面）
+        item = pb.make_move(label="对齐", x=160.0, y=60.0, z=120.0, th3=40.0)
+        plan = pb.compile_plan([item], init_q=pb.scan_pose(self.cfg), z_safe=120.0)
+        xy = [s for s in plan if s.seg_type == "XY_ONLY"]
+        self.assertEqual(len(xy), 1)
+        want = int(round((40.0 - pb.scan_pose(self.cfg)[2]) * self.cfg["cal"]["spd_th3"]))
+        self.assertTrue(any(c.startswith("M4") and int(c.split()[1]) == want
+                            for c in xy[0].serial_cmds), xy[0].serial_cmds)
+
+    def test_scan_pose_items(self):
+        items = pb.move_to_scan_items(self.cfg)
+        self.assertEqual(len(items), 1)
+        self.assertAlmostEqual(items[0]["th1"], 0.0)
+        self.assertAlmostEqual(items[0]["th2"], -105.0)
+        self.assertAlmostEqual(items[0]["z"], 100.0)
 
 
 if __name__ == "__main__":

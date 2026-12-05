@@ -114,11 +114,21 @@ def _build_mask(frame, vcfg, background):
         mask = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
                                      cv2.THRESH_BINARY_INV, block,
                                      int(vcfg.get("adaptive_c", 5)))
-    elif mode == "hsv":
+    elif mode in ("hsv", "hsv_red"):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        lo = np.array(vcfg.get("hsv_lo", [0, 0, 0]), dtype=np.uint8)
-        hi = np.array(vcfg.get("hsv_hi", [255, 255, 255]), dtype=np.uint8)
-        mask = cv2.inRange(hsv, lo, hi)
+        if mode == "hsv_red" or vcfg.get("hsv_preset") == "red":
+            # 红色预设：HSV 色相在 0~10 与 170~180 两个区间（绕 0° 环回）
+            s_min = int(vcfg.get("red_s_min", 90))
+            v_min = int(vcfg.get("red_v_min", 50))
+            m1 = cv2.inRange(hsv, np.array([0, s_min, v_min], np.uint8),
+                             np.array([10, 255, 255], np.uint8))
+            m2 = cv2.inRange(hsv, np.array([170, s_min, v_min], np.uint8),
+                             np.array([180, 255, 255], np.uint8))
+            mask = cv2.bitwise_or(m1, m2)
+        else:
+            lo = np.array(vcfg.get("hsv_lo", [0, 0, 0]), dtype=np.uint8)
+            hi = np.array(vcfg.get("hsv_hi", [255, 255, 255]), dtype=np.uint8)
+            mask = cv2.inRange(hsv, lo, hi)
     else:
         raise ValueError(f"未知识别模式: {mode}")
 
@@ -195,8 +205,11 @@ def detect_targets(frame, vcfg, H=None, background=None):
     return targets
 
 
-def draw_targets(frame, targets, H=None):
-    """在预览帧上画识别结果（不改变原帧）。"""
+def draw_targets(frame, targets, H=None, roles=None):
+    """在预览帧上画识别结果（不改变原帧）。
+
+    roles: 可选角色列表（如 ["抓取", "底座"]），按序号标为 "1-抓取" "2-底座"。
+    """
     out = frame.copy()
     if H is not None:
         # 把机械臂坐标画回像素：用逆变换
@@ -213,7 +226,8 @@ def draw_targets(frame, targets, H=None):
         if pts_px is not None:
             cv2.polylines(out, [pts_px.reshape(-1, 1, 2)], True, (0, 255, 0), 2)
         cv2.drawMarker(out, (u, v), (0, 0, 255), cv2.MARKER_CROSS, 18, 2)
-        label = f"#{i}"
+        role = roles[i - 1] if roles and i - 1 < len(roles) else None
+        label = f"{i}-{role}" if role else f"#{i}"
         if t.x is not None:
             label += f" ({t.x:.0f},{t.y:.0f}) {t.short_mm:.0f}mm"
         cv2.putText(out, label, (u + 8, v - 8), cv2.FONT_HERSHEY_SIMPLEX,

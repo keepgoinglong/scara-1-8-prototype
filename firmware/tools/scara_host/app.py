@@ -48,6 +48,7 @@ class ScaraApp:
         self.H, self.H_err = vision.load_homography(cfg)
         self.background = vision.load_background(cfg)
         self.targets = []
+        self.stack_roles = None        # Auto-Stack 角色标注（1-抓取 / 2-底座）
         self.last_frame = None
         self.show_overlay = False
 
@@ -144,8 +145,8 @@ class ScaraApp:
         self.btn_cam = tk.Button(bar, text="打开相机", font=FONT, command=self._toggle_camera)
         self.btn_cam.pack(side=tk.LEFT)
         tk.Label(bar, text="模式", font=FONT).pack(side=tk.LEFT, padx=(10, 2))
-        self.cb_mode = ttk.Combobox(bar, values=["bgdiff", "adaptive", "hsv"], width=10,
-                                    state="readonly", font=FONT)
+        self.cb_mode = ttk.Combobox(bar, values=["hsv_red", "bgdiff", "adaptive", "hsv"],
+                                    width=10, state="readonly", font=FONT)
         self.cb_mode.set(self.cfg["vision"]["detect_mode"])
         self.cb_mode.pack(side=tk.LEFT)
         self.btn_bg = tk.Button(bar, text="捕获背景", font=FONT, command=self._capture_bg)
@@ -184,6 +185,73 @@ class ScaraApp:
         self.cb_place.pack(side=tk.LEFT)
         tk.Label(row, text="  B1=" + str(self.cfg["dual_place"]["b1"]) +
                  "  B2=" + str(self.cfg["dual_place"]["b2"]), font=FONT, fg="#666").pack(side=tk.LEFT)
+
+        self._build_stack_panel(f)
+        self._build_jog_bar(f)
+
+    # ---------------------------- 叠放参数面板 ----------------------------
+    def _build_stack_panel(self, f):
+        st = tk.LabelFrame(f, text="双物块自动叠放 (Auto-Stack)", font=FONT)
+        st.pack(fill=tk.X, padx=6, pady=3)
+        sc = self.cfg.get("stack", {})
+        row = tk.Frame(st)
+        row.pack(fill=tk.X, pady=1)
+        fields = (("H(mm)", "block_h", 30.0, 5),
+                  ("抓取z", "z_pick", 20.0, 5),
+                  ("余量", "margin", 1.5, 4),
+                  ("安全z", "z_safe", 120.0, 5))
+        self._stack_entries = {}
+        for txt, key, dflt, w in fields:
+            tk.Label(row, text=txt, font=FONT).pack(side=tk.LEFT)
+            e = tk.Entry(row, width=w, font=FONT)
+            e.insert(0, str(sc.get(key, dflt)))
+            e.pack(side=tk.LEFT, padx=(0, 4))
+            self._stack_entries[key] = e
+        tk.Button(row, text="▶ 一键叠放", font=FONT, bg="#8f8",
+                  command=self._auto_stack).pack(side=tk.LEFT, padx=6)
+        tk.Label(st, text="流程：前往扫描位拍照 → 双目标(1-抓取/2-底座) → 门字形抓取 → J4 对齐 → 叠放 → 回扫描位",
+                 font=FONT, fg="#888", anchor="w").pack(fill=tk.X)
+
+    # ---------------------------- 手动微调栏 ----------------------------
+    def _build_jog_bar(self, f):
+        bar = tk.LabelFrame(f, text="手动微调 / 标定辅助", font=FONT)
+        bar.pack(fill=tk.X, padx=6, pady=3)
+
+        r1 = tk.Frame(bar)
+        r1.pack(fill=tk.X, pady=1)
+        tk.Button(r1, text="H 回零", font=FONT, bg="#fc6",
+                  command=self._send_home).pack(side=tk.LEFT, padx=2)
+        tk.Button(r1, text="LS 读限位", font=FONT,
+                  command=self._send_ls).pack(side=tk.LEFT, padx=2)
+        tk.Button(r1, text="前往扫描位", font=FONT, bg="#8cf",
+                  command=self._go_scan_pose).pack(side=tk.LEFT, padx=2)
+        tk.Button(r1, text="GO 张开", font=FONT,
+                  command=lambda: self._cmd_grip("GO")).pack(side=tk.LEFT, padx=2)
+        tk.Button(r1, text="GC 合拢", font=FONT,
+                  command=lambda: self._cmd_grip("GC")).pack(side=tk.LEFT, padx=2)
+
+        r2 = tk.Frame(bar)
+        r2.pack(fill=tk.X, pady=1)
+        tk.Label(r2, text="步长", font=FONT).pack(side=tk.LEFT)
+        self.cb_step_ang = ttk.Combobox(r2, values=["1", "5", "15"], width=3,
+                                        state="readonly", font=FONT)
+        self.cb_step_ang.set("5")
+        self.cb_step_ang.pack(side=tk.LEFT)
+        tk.Label(r2, text="°", font=FONT).pack(side=tk.LEFT)
+        self.cb_step_z = ttk.Combobox(r2, values=["1", "5", "10"], width=3,
+                                      state="readonly", font=FONT)
+        self.cb_step_z.set("5")
+        self.cb_step_z.pack(side=tk.LEFT)
+        tk.Label(r2, text="mm ", font=FONT).pack(side=tk.LEFT, padx=(0, 6))
+        for key, txt in (("th1", "θ1"), ("th2", "θ2"), ("th3", "θ3")):
+            tk.Button(r2, text=txt + "−", font=FONT, width=4,
+                      command=lambda k=key: self._jog(k, -1)).pack(side=tk.LEFT, padx=1)
+            tk.Button(r2, text=txt + "+", font=FONT, width=4,
+                      command=lambda k=key: self._jog(k, +1)).pack(side=tk.LEFT, padx=1)
+        tk.Button(r2, text="Z−", font=FONT, width=4,
+                  command=lambda: self._jog("z", -1)).pack(side=tk.LEFT, padx=(8, 1))
+        tk.Button(r2, text="Z+", font=FONT, width=4,
+                  command=lambda: self._jog("z", +1)).pack(side=tk.LEFT, padx=1)
 
     def _h_text(self):
         if self.H is None:
@@ -404,7 +472,7 @@ class ScaraApp:
                 self.last_frame = frame
                 show = frame
                 if self.show_overlay and self.targets:
-                    show = vision.draw_targets(frame, self.targets, self.H)
+                    show = vision.draw_targets(frame, self.targets, self.H, self.stack_roles)
                 rgb = show[:, :, ::-1]
                 img = Image.fromarray(rgb)
                 img.thumbnail((640, 360))
@@ -494,6 +562,7 @@ class ScaraApp:
             messagebox.showerror("识别失败", str(e))
             return
         self.show_overlay = True
+        self.stack_roles = None
         self.lb_targets.delete(0, tk.END)
         for i, t in enumerate(self.targets, 1):
             self.lb_targets.insert(tk.END, f"#{i} {t}")
@@ -509,7 +578,7 @@ class ScaraApp:
             messagebox.showwarning("提示", "未标定：目标没有机械臂坐标，先做四点标定")
             return
         base, elbow, wrist, _z, _g, _snap = self._snapshot_angles()
-        th3, ok = vision.suggested_th3(t.angle_deg, base, elbow, self.cfg, wrist)
+        _th1, _th2, th3, ok = pb.align_th3(t, self.cfg, cur_th3=wrist)
         if not ok:
             self.log(f"注意：θ3={th3:.1f}° 超出腕部软限位，上机前请核对")
         z = float(self.cfg["grab_z"])
@@ -534,7 +603,7 @@ class ScaraApp:
             messagebox.showwarning("提示", "未标定，无法生成抓放流程")
             return
         base, elbow, wrist, z_now, _g, _snap = self._snapshot_angles()
-        th3, _ok = vision.suggested_th3(t.angle_deg, base, elbow, self.cfg, wrist)
+        _th1, _th2, th3, _ok = pb.align_th3(t, self.cfg, cur_th3=wrist)
         choice = self.cb_place.get()
         if choice == "自动":   # 按面积分拣：小件 B1，大件 B2
             thr = float(self.cfg["dual_place"].get("auto_area_px", 20000))
@@ -726,8 +795,12 @@ class ScaraApp:
 
     def _dry_worker(self):
         """纯仿真：按 preview_samples 播放门字形动画，不连真机。"""
+        self._play_dry(self.compiled)
+        self.log("[Dry-Run] 结束")
+
+    def _play_dry(self, plan):
         try:
-            for seg in self.compiled:
+            for seg in plan:
                 if self.dry_abort.is_set():
                     break
                 self.post(lambda s=seg: self.log(f"[Dry-Run] {s.note}"))
@@ -746,8 +819,8 @@ class ScaraApp:
                     self.post(lambda p=p: self.twin.update_pose(
                         p["th1"], p["th2"], p["th3"], p["z"], self.grip_state))
                     self._dry_sleep(dt)
-        finally:
-            self.log("[Dry-Run] 结束")
+        except Exception as e:
+            self.log(f"[Dry-Run] 异常：{e}")
 
     def _dry_sleep(self, seconds):
         end = time.time() + seconds
@@ -783,9 +856,223 @@ class ScaraApp:
             return
         try:
             self.link.send_ok("H", timeout=2.0)
-            self.log("H 已启动（固件完成后回 OK HOME；S 可急停）")
+            self.log("H 已启动（Z 找零抬升 → J2/J1 找极限位回 0°；完成后回 OK HOME；S 可急停）")
         except ScaraError as e:
             self.log(f"H 失败：{e}")
+
+    # ============================ 手动微调 / 扫描位 ============================
+    def _bg(self, fn):
+        """把一次性串口事务丢到后台线程，避免卡 UI。"""
+        def wrap():
+            try:
+                fn()
+            except Exception as e:
+                self.post(lambda: self.log(f"[后台] {e}"))
+        threading.Thread(target=wrap, daemon=True).start()
+
+    def _current_q(self):
+        """当前关节角 (th1, th2, th3, z)；未连接时用折臂扫描位代替。"""
+        base, elbow, wrist, z, _g, snap = self._snapshot_angles()
+        if snap is None:
+            return pb.scan_pose(self.cfg)
+        return (base, elbow, wrist, z)
+
+    def _exec_items_blocking(self, items, label, z_safe):
+        """编译并同步执行一组队列项（供后台线程调用）。失败抛 RuntimeError。"""
+        from .executor import execute_plan
+        plan = pb.compile_plan(items, self._current_q(), z_safe)
+        if not plan:
+            self.post(lambda: self.log(f"{label}：已在目标位，无需运动"))
+            return
+        self.post(lambda: self.log(f"▶ {label}：{len(plan)} 段"))
+
+        def on_grip(g):
+            self.grip_state = g
+
+        ok, detail = execute_plan(self.link, plan,
+                                  lambda m: self.post(lambda m=m: self.log(m)), on_grip)
+        if not ok:
+            raise RuntimeError(f"{label} 中止：{detail}")
+
+    def _go_scan_pose(self):
+        """折臂扫描位：Z 抬到安全高度 → 水平折臂（底座 θ1=0、肘部外折）→ 降到拍照高度。"""
+        if not (self.link and self.link.connected):
+            messagebox.showwarning("提示", "未连接串口")
+            return
+        if self.exec_thread and self.exec_thread.is_alive():
+            messagebox.showinfo("提示", "正在运行中")
+            return
+        self.link.clear_abort()
+
+        def worker():
+            try:
+                self._exec_items_blocking(pb.move_to_scan_items(self.cfg),
+                                          "前往折臂扫描位", float(self.cfg["z_safe"]))
+                self.post(lambda: self.log("已到折臂扫描位（底座 θ1=0，肘部外折）"))
+            except Exception as e:
+                msg = str(e)
+                self.post(lambda: self.log(f"前往扫描位失败：{msg}"))
+
+        self.exec_thread = threading.Thread(target=worker, daemon=True)
+        self.exec_thread.start()
+
+    def _cmd_grip(self, cmd):
+        if not (self.link and self.link.connected):
+            self.log("未连接串口，无法控制夹爪")
+            return
+
+        def run():
+            self.link.send_ok(cmd, timeout=2.0)
+            self.grip_state = "OPEN" if cmd == "GO" else "CLOSE"
+            self.post(lambda: self.log("夹爪展开 GO" if cmd == "GO" else "夹爪收起 GC"))
+
+        self._bg(run)
+
+    def _jog(self, key, sign):
+        """单轴点动：J1↔M1、J2↔M2、Z↔M3、J4↔M4；先做软限位预检再下发。"""
+        if not (self.link and self.link.connected):
+            self.log("未连接串口，无法点动")
+            return
+        if self.exec_thread and self.exec_thread.is_alive():
+            self.log("正在执行计划，暂停点动")
+            return
+        cal = self.cfg["cal"]
+        spec = {
+            "th1": (1, "M2", cal["spd_th1"], -cal["lim_th1"] * cal["spd_th1"],
+                    cal["lim_th1"] * cal["spd_th1"], 3.0),
+            "th2": (0, "M1", cal["spd_th2"], -cal["lim_th2"] * cal["spd_th2"],
+                    cal["lim_th2"] * cal["spd_th2"], 15.0),
+            "th3": (3, "M4", cal["spd_th3"], -cal["lim_th3"] * cal["spd_th3"],
+                    cal["lim_th3"] * cal["spd_th3"], 15.0),
+            "z": (2, "M3", cal["spmm_z"], cal["z_min"] * cal["spmm_z"],
+                  cal["z_max"] * cal["spmm_z"], 5.0),
+        }[key]
+        idx, mcmd, spd, lo, hi, dps = spec
+        step = float(self.cb_step_z.get()) if key == "z" else float(self.cb_step_ang.get())
+        steps = int(round(sign * step * spd))
+        if steps == 0:
+            self.log("步长换算为 0 步，忽略")
+            return
+        snap = self.link.get_snapshot()
+        target = snap.pos[idx] + snap.todo[idx] + steps
+        if target < int(round(lo)) or target > int(round(hi)):
+            self.log(f"点动 {key} 超出软限位（目标 {target} 步，允许 "
+                     f"{int(round(lo))}..{int(round(hi))}）")
+            return
+        vspeed = max(10, min(int(round(dps * spd)), 15000))
+
+        def run():
+            self.link.send_ok(f"V{mcmd[1]} {vspeed}", timeout=1.5)
+            self.link.send_ok(f"{mcmd} {steps}", timeout=1.5)
+            unit = "mm" if key == "z" else "°"
+            self.post(lambda: self.log(f"点动 {key} {steps:+d} 步（≈{sign * step:+.0f}{unit}）"))
+
+        self._bg(run)
+
+    # ============================ 双物块自动叠放 ============================
+    def _stack_params_from_ui(self):
+        """读取并校核叠放参数（写回配置）。返回 (stack dict, geometry dict)。"""
+        try:
+            vals = {k: float(e.get()) for k, e in self._stack_entries.items()}
+        except ValueError:
+            raise ValueError("叠放参数 H / 抓取z / 余量 / 安全z 都必须是数字")
+        geom = pb.stack_geometry(vals["z_pick"], vals["block_h"], vals["margin"], vals["z_safe"])
+        self.cfg.setdefault("stack", {}).update(vals)
+        cfgmod.save_config(self.cfg)
+        return self.cfg["stack"], geom
+
+    def _auto_stack(self):
+        try:
+            p, geom = self._stack_params_from_ui()
+        except Exception as e:
+            messagebox.showerror("叠放参数", str(e))
+            return
+        if self.camera is None or self.last_frame is None:
+            messagebox.showwarning("提示", "先打开相机（叠放流程需要识别两个红色物块）")
+            return
+        dry = bool(self.var_dry.get())
+        if not dry and not (self.link and self.link.connected):
+            messagebox.showwarning("提示", "未连接串口（可勾选 Dry-Run 纯仿真）")
+            return
+        if self.exec_thread and self.exec_thread.is_alive():
+            messagebox.showinfo("提示", "正在运行中")
+            return
+        self.cfg["vision"]["detect_mode"] = self.cb_mode.get()
+        self.log(f"Auto-Stack 启动：H={p['block_h']}mm z_pick={p['z_pick']}mm "
+                 f"margin={p['margin']}mm z_safe={p['z_safe']}mm → "
+                 f"z_place={geom['z_place']:.1f}mm（安全下限 {geom['z_safe_min']:.1f}）")
+        self.exec_thread = threading.Thread(target=self._auto_stack_worker,
+                                            args=(p, geom, dry), daemon=True)
+        self.exec_thread.start()
+
+    def _auto_stack_worker(self, p, geom, dry):
+        from .executor import execute_plan
+        try:
+            # 1) 折臂扫描位拍照（实机）；Dry-Run 直接识别当前画面
+            if not dry:
+                self.link.clear_abort()
+                self._exec_items_blocking(pb.move_to_scan_items(self.cfg),
+                                          "前往扫描位拍照", float(self.cfg["z_safe"]))
+                time.sleep(0.35)           # 等相机画面/机械臂稳定
+            frame = self.last_frame
+            if frame is None:
+                raise RuntimeError("相机无画面")
+            # 2) 双目标识别 + 选源块/底座块 + J4 对齐 + 生成叠放队列
+            targets = vision.detect_targets(frame, self.cfg["vision"], self.H, self.background)
+            info = pb.stack_plan(targets, self.cfg)
+            self.post(lambda: self._show_stack_targets(info, targets))
+            # 3) 门字形编译并执行
+            init_q = self._current_q()
+            plan = pb.compile_plan(info["items"], init_q, float(p["z_safe"]))
+            if not plan:
+                raise RuntimeError("叠放队列编译为空")
+            self.post(lambda: self._twin_show_plan(plan))
+            total = sum(s.duration_s for s in plan)
+            self.post(lambda: self.log(
+                f"叠放计划编译 OK：{len(plan)} 段，预计 {total:.1f}s（Z/XY 严格分时）"))
+            if dry:
+                self.dry_abort.clear()
+                self._play_dry(plan)
+                self.post(lambda: self.log("[Dry-Run] 叠放演练结束"))
+                return
+
+            def on_grip(g):
+                self.grip_state = g
+
+            ok, detail = execute_plan(self.link, plan,
+                                      lambda m: self.post(lambda m=m: self.log(m)), on_grip)
+            if ok:
+                self.post(lambda: self.log("✅ 叠放完成（已回扫描位）"))
+            else:
+                self.post(lambda: self.log(f"叠放中止：{detail}"))
+        except Exception as e:
+            msg = str(e)
+            self.post(lambda: self.log(f"叠放失败：{msg}"))
+
+    def _show_stack_targets(self, info, targets):
+        self.targets = targets
+        self.stack_roles = [None] * len(targets)
+        for i, t in enumerate(targets):
+            if t is info["pick"]:
+                self.stack_roles[i] = "抓取"
+            elif t is info["base"]:
+                self.stack_roles[i] = "底座"
+        self.show_overlay = True
+        self.lb_targets.delete(0, tk.END)
+        for i, t in enumerate(targets, 1):
+            role = self.stack_roles[i - 1]
+            self.lb_targets.insert(tk.END, (f"{i}-{role} " if role else f"#{i} ") + str(t))
+        pick, base = info["pick"], info["base"]
+        self.log(f"双目标：1-抓取 ({pick.x:.1f},{pick.y:.1f}) θ3={info['th3_pick']:.1f}°；"
+                 f"2-底座 ({base.x:.1f},{base.y:.1f}) θ3={info['th3_base']:.1f}°；"
+                 f"z_place={info['z_place']:.1f} mm")
+        if not info["angles_ok"]:
+            self.log("警告：θ3 对齐候选超出腕部软限位，上机前请人工核对/调整扫描位")
+
+    def _twin_show_plan(self, plan):
+        self.twin.set_plan(plan)
+        self.twin.clear_actual()
+        self.twin.redraw()
 
 
 class CalibDialog:
@@ -799,8 +1086,10 @@ class CalibDialog:
         self.clicks = []
 
         tip = tk.Label(self.win, font=FONT, anchor="w", justify="left",
-                       text="① 在工作台垫放与物料同高的标记点，并测得机械臂坐标 (X,Y)；\n"
-                            "② 在下方表格填好坐标；③ 先在画面点击『开始取点』，再按相同顺序点击画面上对应标记。")
+                       text="① 用下方『点动 / 前往扫描位』把机械臂移到抓取区一个角，降 Z 让夹爪正对红块顶面中心；\n"
+                            "② 点『记录当前』把当前末端 (X,Y) 填入该点（人手把红块对准夹爪正下方即可）；\n"
+                            "③ 换 4 个位置重复；④ 点『前往扫描位』（固定底座 θ1=0 拍照），\n"
+                            "⑤ 在画面按与表格相同的顺序点击各红块顶面中心。")
         tip.pack(fill=tk.X, padx=8, pady=6)
 
         grid = tk.Frame(self.win)
@@ -817,6 +1106,15 @@ class CalibDialog:
             e_y.insert(0, str(dy))
             e_y.grid(row=1, column=r * 3 + 1)
             self.rows.append((e_x, e_y))
+
+        rec = tk.Frame(self.win)
+        rec.pack(fill=tk.X, padx=8, pady=2)
+        tk.Label(rec, text="记录当前末端(X,Y)到：", font=FONT).pack(side=tk.LEFT)
+        for i in range(4):
+            tk.Button(rec, text=f"点{i + 1}", font=FONT, width=4,
+                      command=lambda i=i: self._record_current(i)).pack(side=tk.LEFT, padx=2)
+        tk.Button(rec, text="前往扫描位", font=FONT, bg="#8cf",
+                  command=self.app._go_scan_pose).pack(side=tk.LEFT, padx=10)
 
         self.lbl = tk.Label(self.win, text="点击次数：0/4", font=FONT, fg="#06c")
         self.lbl.pack(pady=2)
@@ -860,6 +1158,20 @@ class CalibDialog:
     def _reset(self):
         self.clicks.clear()
         self.lbl.config(text="点击次数：0/4")
+
+    def _record_current(self, i):
+        """把当前位姿的正解末端 (X,Y) 填入第 i 个标定点。"""
+        base, elbow, wrist, _z, _g, snap = self.app._snapshot_angles()
+        if snap is None:
+            messagebox.showwarning("提示", "未连接串口，读不到当前位姿", parent=self.win)
+            return
+        x, y, _phi = pb.gp.fk_planar(base, elbow, wrist)
+        e_x, e_y = self.rows[i]
+        e_x.delete(0, tk.END)
+        e_x.insert(0, f"{x:.1f}")
+        e_y.delete(0, tk.END)
+        e_y.insert(0, f"{y:.1f}")
+        self.app.log(f"标定点{i + 1}：记录当前末端 ({x:.1f}, {y:.1f}) mm")
 
     def _finish(self):
         if len(self.clicks) < 4:

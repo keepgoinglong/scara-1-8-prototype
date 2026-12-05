@@ -133,6 +133,14 @@ class ScaraApp:
 
         bar = tk.Frame(f)
         bar.pack(fill=tk.X, padx=6, pady=4)
+        tk.Label(bar, text="相机", font=FONT).pack(side=tk.LEFT)
+        self.cb_cam = ttk.Combobox(bar, width=13, state="readonly", font=FONT)
+        cur_idx = str(int(self.cfg["vision"].get("camera_index", 0)))
+        self.cb_cam["values"] = [cur_idx]
+        self.cb_cam.set(cur_idx)
+        self.cb_cam.pack(side=tk.LEFT)
+        tk.Button(bar, text="扫描", font=FONT,
+                  command=self._scan_cameras).pack(side=tk.LEFT, padx=2)
         self.btn_cam = tk.Button(bar, text="打开相机", font=FONT, command=self._toggle_camera)
         self.btn_cam.pack(side=tk.LEFT)
         tk.Label(bar, text="模式", font=FONT).pack(side=tk.LEFT, padx=(10, 2))
@@ -406,6 +414,44 @@ class ScaraApp:
         self.root.after(33, self._tick_video)
 
     # ================================================================= 视觉
+    def _scan_cameras(self):
+        """后台探测可用摄像头（逐个打开读一帧），结果回填下拉框。"""
+        if self.camera is not None:
+            messagebox.showinfo("提示", "请先关闭相机再扫描")
+            return
+        self.log("正在扫描摄像头，请稍候（逐个打开探测）...")
+
+        def worker():
+            found = []
+            try:
+                found = vision.probe_cameras(6)
+            except Exception as e:
+                self.post(lambda m=f"扫描异常：{e}": self.log(m))
+            self.post(lambda: self._scan_done(found))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _scan_done(self, found):
+        if not found:
+            self.log("未探测到可用摄像头：检查 USB 连接、是否被其它程序占用，再点『扫描』")
+            return
+        labels = [f"{i}: {w}×{h}" for (i, w, h) in found]
+        self.cb_cam["values"] = labels
+        cur = int(self.cfg["vision"].get("camera_index", 0))
+        chosen = next((l for (i, _w, _h), l in zip(found, labels) if i == cur), labels[0])
+        self.cb_cam.set(chosen)
+        self.log("可用摄像头：" + "；".join(labels))
+
+    def _selected_camera_index(self):
+        txt = self.cb_cam.get().strip()
+        try:
+            return int(txt.split(":")[0])
+        except Exception:
+            try:
+                return int(self.cfg["vision"].get("camera_index", 0))
+            except Exception:
+                return 0
+
     def _toggle_camera(self):
         if self.camera is not None:
             self.camera.close()
@@ -414,13 +460,17 @@ class ScaraApp:
             self.lbl_cam.config(image="", text="相机未打开", bg="#000", fg="#8f8")
             self.log("相机已关闭")
             return
+        idx = self._selected_camera_index()
+        self.cfg["vision"]["camera_index"] = idx
         try:
+            cfgmod.save_config(self.cfg)      # 记住选择，下次启动直接用
             self.camera = vision.Camera(self.cfg["vision"]).open()
             self.btn_cam.config(text="关闭相机")
-            self.log(f"相机已打开 {self.camera.size}")
+            self.log(f"相机已打开 index={idx} {self.camera.size}")
         except Exception as e:
             self.camera = None
-            messagebox.showerror("相机", str(e))
+            messagebox.showerror("相机", f"{e}\n\n如果是笔记本电脑自带的摄像头，"
+                                        f"点『扫描』找到 DS-E12 对应的序号再打开。")
 
     def _capture_bg(self):
         if self.camera is None:

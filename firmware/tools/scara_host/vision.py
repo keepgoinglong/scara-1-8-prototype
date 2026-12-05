@@ -313,6 +313,37 @@ class ScaraVisionError(Exception):
     pass
 
 
+def probe_cameras(max_index=6):
+    """探测可用摄像头：逐个尝试打开并读一帧，返回 [(index, w, h), ...]。
+
+    每次探测会短暂打开设备（约 0.2~0.5s/个），须在相机关闭状态下调用。
+    """
+    found = []
+    for idx in range(max_index):
+        cap = None
+        try:
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+            if not cap.isOpened():
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+                cap = cv2.VideoCapture(idx)
+            if cap.isOpened():
+                ok, frame = cap.read()
+                if ok and frame is not None:
+                    found.append((idx, int(frame.shape[1]), int(frame.shape[0])))
+        except Exception:
+            pass
+        finally:
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+    return found
+
+
 def capture_background(camera, cfg):
     """抓一帧作为背景（哑光黑垫板），保存 PNG 并返回图像。"""
     frame = camera.read()
